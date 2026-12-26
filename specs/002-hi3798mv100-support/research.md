@@ -166,8 +166,8 @@ To be listed in the README:
 reached, but the box received `rintenv` (see R10). Fixed since; not counted below.
 
 **2026-12-27, H1: 10 of 10 power cycles passed**, in a row, with the retry in place. Each run ended within the
-60-second limit. Whether each took less than 30 seconds from power-on (SC-001) was not reported yet, and the number
-of `Garbled` lines was not recorded.
+60-second limit. The user confirmed the 30-second
+limit from power-on (SC-001), without exact times. The number of `Garbled` lines was not recorded.
 
 - `bootdelay=0`, as expected: the Ctrl+C has to be waiting already.
 - The box is **not** set to start Android. Its `bootcmd` loads a kernel from the `fastplaybak` partition, and its
@@ -178,11 +178,13 @@ of `Garbled` lines was not recorded.
 **2026-12-27, H3, `ping` only: passed** once, after a power cycle. The box reached this computer at the default
 addresses. `upload` and `download` are not built yet.
 
+**2026-12-27, H2: passed**, as reported by the user: no data with the receive wire disconnected, and the installed
+system running with `--no-fetch`, were both explained as expected. The system still starts normally.
+
 ## Still to confirm on the box
 
 | Item | Settled by | If it differs |
 |------|------------|---------------|
 | How often characters get lost (`Garbled` with `--verbose`) | H1 | Look for the cause, if it is more than occasional |
-| Variables appear within 30 seconds of power-on | H1, time still to be reported | Look for the delay |
 | YMODEM works with the box's own bootloader build | H5 | Adjust R6; TFTP is unaffected |
 | Kernel boots with an uploaded root filesystem | H5 | Story 4 stays unconfirmed |

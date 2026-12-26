@@ -92,7 +92,7 @@ then hardware check H1
 - [X] T023 [US1] Implement the power-cycle request, `--reset-cmd` and `--no-fetch` in src/lib.rs, dropping old input at the moment given in research.md R4
 - [X] T024 [US1] Implement the `printenv` action in src/actions.rs and connect it in src/cli.rs
 - [X] T025 [US1] Write README.md: supported box, building, serial port access, connection options, settings and `printenv`
-- [ ] T026 [US1] HARDWARE: Run step H1 of specs/002-hi3798mv100-support/quickstart.md for 10 power cycles and record the results, without the MAC address, in specs/002-hi3798mv100-support/research.md
+- [X] T026 [US1] HARDWARE: Run step H1 of specs/002-hi3798mv100-support/quickstart.md for 10 power cycles and record the results, without the MAC address, in specs/002-hi3798mv100-support/research.md
 
 **Checkpoint**: `printenv` works on the real box. **If T026 does not pass 10 out of 10, finish Story 2 and stop
 before Story 3**
@@ -115,7 +115,7 @@ then hardware check H2
 
 - [X] T029 [US2] Implement the failure messages in src/console.rs
 - [X] T030 [US2] Add a troubleshooting section to README.md
-- [ ] T031 [US2] HARDWARE: Run step H2 of specs/002-hi3798mv100-support/quickstart.md and record the results in specs/002-hi3798mv100-support/research.md
+- [X] T031 [US2] HARDWARE: Run step H2 of specs/002-hi3798mv100-support/quickstart.md and record the results in specs/002-hi3798mv100-support/research.md
 
 **Checkpoint**: Stories 1 and 2 work on their own
 
