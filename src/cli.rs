@@ -130,7 +130,10 @@ fn command() -> Command {
                 .action(ArgAction::SetTrue)
                 .help("Show the data exchanged with the box"),
         )
-        .subcommand(Command::new("printenv").about("Print U-Boot's variables"));
+        .subcommand(Command::new("printenv").about("Print U-Boot's variables"))
+        .subcommand(
+            Command::new("ping").about("Check the network between the box and this computer"),
+        );
 
     SETTINGS.iter().fold(command, |command, setting| {
         command.arg(
@@ -184,6 +187,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Cli {
 fn parse_action(name: &str, _options: ArgMatches) -> Action {
     match name {
         "printenv" => Action::Printenv,
+        "ping" => Action::Ping,
         _ => unreachable!("clap accepts only declared actions"),
     }
 }

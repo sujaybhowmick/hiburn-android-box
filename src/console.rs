@@ -1,5 +1,6 @@
 //! The U-Boot console.
 
+use std::net::Ipv4Addr;
 use std::time::Duration;
 
 use crate::error::{Error, Result};
@@ -141,6 +142,32 @@ impl Console {
 
     pub fn printenv(&mut self) -> Result<Vec<String>> {
         self.run("printenv")
+    }
+
+    /// Sets a variable until the next power cycle.
+    pub fn setenv(&mut self, name: &str, value: &str) -> Result<()> {
+        // A line break would start a second command
+        if !value.chars().all(|c| c == ' ' || c.is_ascii_graphic()) {
+            return Err(Error::new(format!(
+                "The value for U-Boot's variable '{name}' has characters that can't be sent: {value:?}."
+            )));
+        }
+        let value = value.replace(';', "\\;");
+        self.run(&format!("setenv {name} {value}")).map(drop)
+    }
+
+    /// Fails unless the host answers the box.
+    pub fn ping(&mut self, host: Ipv4Addr) -> Result<()> {
+        let reply = self.run(&format!("ping {host}"))?;
+        let alive = format!("host {host} is alive");
+        if reply.iter().any(|line| line.trim() == alive) {
+            return Ok(());
+        }
+        Err(Error::new(format!(
+            "The box can't reach {host}.{}\n\
+             Check the network cable, and that this computer has the address {host} on that port.",
+            format_lines(&last_lines(&reply))
+        )))
     }
 
     /// Runs a command and returns its output. Not public, so that nothing outside can send commands that
@@ -550,6 +577,43 @@ mod tests {
             assert_eq!(message.contains("last words"), !items.is_empty());
             assert!(fake.now() >= LIMIT && fake.now() < seconds(63));
             assert_eq!(fake.sent().last().unwrap().1, b"\x03");
+        }
+    }
+
+    #[test]
+    fn setenv_escapes_and_checks_values() {
+        let fake = Fake::default().reply("setenv bootargs a=1\\;b c", [data(PROMPT)]);
+        console(&fake).setenv("bootargs", "a=1;b c").unwrap();
+        assert_eq!(fake.sent_bytes(), b"setenv bootargs a=1\\;b c\n");
+
+        for value in ["a\nreset", "a\rreset", "\x03", "\t", "\x7f", "caf\u{e9}"] {
+            let fake = Fake::default();
+            let message = console(&fake).setenv("x", value).unwrap_err().to_string();
+            assert!(message.contains("x"), "{message}");
+            assert!(fake.sent_bytes().is_empty(), "{value:?} was sent");
+        }
+    }
+
+    #[test]
+    fn ping_answers() {
+        let host = Ipv4Addr::new(192, 168, 10, 2);
+        let ping = |answer: &str| {
+            let fake = Fake::default().reply("ping 192.168.10.2", [data(answer), data(PROMPT)]);
+            console(&fake).ping(host)
+        };
+        let device = "Using eth0 device\r\n";
+        ping(&format!("{device}host 192.168.10.2 is alive\r\n")).unwrap();
+        ping("host 192.168.10.2 is alive\r\n\r\n").unwrap();
+        for answer in [
+            "ping failed; host 192.168.10.2 is not alive\r\n",
+            "host 192.168.10.20 is alive\r\n",
+            "*** ERROR: `ethaddr' not set\r\n",
+            "",
+        ] {
+            let message = ping(answer).unwrap_err().to_string();
+            assert!(message.contains("192.168.10.2"), "{message}");
+            assert!(message.contains("cable"), "{message}");
+            assert!(message.contains(answer.trim_end()), "{message}");
         }
     }
 

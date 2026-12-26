@@ -20,7 +20,7 @@ use transport::serial::Serial;
 use transport::telnet::Telnet;
 
 pub fn run(cli: &Cli) -> Result<()> {
-    let _settings = Settings::load(cli.config.as_deref(), &cli.settings)?;
+    let settings = Settings::load(cli.config.as_deref(), &cli.settings)?;
     let transport = connect(&cli.endpoint)?;
     let start = Instant::now();
     let clock = Box::new(move || start.elapsed());
@@ -40,7 +40,7 @@ pub fn run(cli: &Cli) -> Result<()> {
         }
         console.interrupt_startup(cli.console_timeout)?;
     }
-    actions::run(&cli.action, &mut console)
+    actions::run(&cli.action, &settings, &mut console)
 }
 
 fn connect(endpoint: &Endpoint) -> Result<Box<dyn Transport>> {

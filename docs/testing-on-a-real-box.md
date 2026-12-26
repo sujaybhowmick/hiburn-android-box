@@ -128,7 +128,19 @@ The box isn't ready for commands. Retry without --no-fetch.
 
 Switch the box off and on without running the program. Android or Linux has to start normally.
 
-## 10. Report the results
+## 10. Network (first part of T043)
+
+Connect the box to this computer with a network cable and set up the port as in [the README](../README.md#network). Then
+run:
+
+```console
+make ping
+```
+
+Expected after the power cycle: `Network is fine`. Then, with the box still on, run `make ping NO_FETCH=1`. Expected: the
+same, without a power cycle.
+
+## 11. Report the results
 
 Copy this and fill it in:
 
@@ -140,6 +152,7 @@ Step 6  ten power cycles (T026):   __ of 10, slowest about __ seconds
 Step 7  no data (T031):            pass / fail, after __ seconds
 Step 8  system running (T031):     pass / fail
 Step 9  system still starts:       yes / no
+Step 10 ping:                      pass / fail
 Notes:
 ```
 
@@ -166,6 +179,7 @@ commands to it with `>>`. This output can contain the MAC address too.
 | `Startup was not interrupted` | Ctrl+C was missed or doesn't reach the box: check the wire from the adapter's TX to the box's RX, then retry. Count it as a failure in step 6 |
 | `No known U-Boot prompt appeared` | If the last line shown is a prompt other than `fastboot#`, add `ARGS="--prompt 'THAT PROMPT'"` and report it |
 | `Nothing received` in step 8 | The system's serial console may be turned off. Report it, it isn't dangerous |
+| `The box can't reach` | Check the cable, and with `ip -br addr` that this computer has `192.168.10.2` on that port |
 | `The box received a garbled command` | It failed 3 times in a row, so the line is noisy: use shorter wires and check GND. A single garbled command is typed again automatically and shows as `Garbled` with `--verbose` |
 
 If interruption never works, stop and report it. Transfers and booting depend on it, so they aren't started until

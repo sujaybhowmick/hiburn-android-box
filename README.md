@@ -7,7 +7,7 @@ Supported: boxes with 1 GB of RAM, eMMC and the vendor's *Fastboot 3.3.0* (a U-B
 fastboot). IP cameras are not supported.
 
 > **Status:** `printenv` works against a simulated box. On a real box it passed 10 of 10 power cycles.
-> Network transfers and booting are planned.
+> `ping` works there too. Transfers and booting are planned.
 > [Testing on a real box](docs/testing-on-a-real-box.md) explains how to check it.
 
 Nothing this tool does is saved on the box: a power cycle brings the original system back.
@@ -62,6 +62,7 @@ If an action fails, `make` ends with status 2, whatever the program's own status
 | Action | What it does |
 |--------|--------------|
 | `printenv` | Prints U-Boot's variables. They include the box's MAC address, so take care when sharing them |
+| `ping` | Gives the box a network address until its next power cycle, then checks that it reaches this computer |
 
 ### Options
 
@@ -100,6 +101,25 @@ of them.
 
 ```json
 {"net": {"device_ip": "192.168.10.101"}, "mem": {"linux_size": "512M"}}
+```
+
+## Network
+
+`ping` needs a network cable from the box to this computer, directly or through a switch, and this computer needs the
+address from `--net-host_ip_mask`. Replace `eth0` with your port. The box drops the link between commands, so
+NetworkManager has to leave the port alone. **This disconnects whatever else uses that port:**
+
+```console
+sudo nmcli device set eth0 managed no
+sudo ip link set eth0 up
+sudo ip addr replace 192.168.10.2/24 dev eth0
+```
+
+To undo it:
+
+```console
+sudo ip addr del 192.168.10.2/24 dev eth0
+sudo nmcli device set eth0 managed yes
 ```
 
 ## If the prompt isn't reached

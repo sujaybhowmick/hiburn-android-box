@@ -90,6 +90,7 @@ action. `make` itself exits with 2 on any failure.
 | Startup log names another chip (`upload`, `boot`) | the chip found, and that only Hi3798MV100 is supported |
 | Unsafe write | the file, its range and the allowed window, required multiple or overlap |
 | TFTP server can't start | port in use, address missing or no permission, with the remedy. No `tftp` command is sent |
+| `ping` gets no answer | the address, what the box printed, and to check the cable and this computer's address |
 | Upload not confirmed | the file, its size and what the box received |
 | Download incomplete | received and expected sizes. The destination is not created or changed |
 | `TFTP error` from the box | the error itself, reported at once |

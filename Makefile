@@ -28,7 +28,7 @@ HIBURN = $(if $(filter-out 0,$(SUDO)),sudo) "$(BIN)" $(if $(TELNET),--serial-ove
 MAKEFLAGS += --no-print-directory
 
 .DEFAULT_GOAL := help
-.PHONY: help printenv build test check clean
+.PHONY: help printenv ping build test check clean
 
 help: ## List the targets
 	@grep -hE '^[a-z_]+:.*## ' $(MAKEFILE_LIST) | \
@@ -40,6 +40,9 @@ help: ## List the targets
 
 printenv: build ## Print U-Boot's variables
 	@$(HIBURN) printenv
+
+ping: build ## Check the network between the box and this computer
+	@$(HIBURN) ping
 
 # --- Development ---
 

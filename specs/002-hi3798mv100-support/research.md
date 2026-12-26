@@ -175,6 +175,9 @@ of `Garbled` lines was not recorded.
   means the Linux that is installed.
 - `verify=n` and `signature_check` are still set (relevant to Story 4).
 
+**2026-12-27, H3, `ping` only: passed** once, after a power cycle. The box reached this computer at the default
+addresses. `upload` and `download` are not built yet.
+
 ## Still to confirm on the box
 
 | Item | Settled by | If it differs |

@@ -162,3 +162,14 @@ test result: FAILED. 19 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out;
 test console::tests::running_operating_system_is_recognised ... FAILED
 test result: FAILED. 19 passed; 1 failed; 0 ignored; 0 measured; 20 filtered out; finished in 0.01s
 ```
+
+## Ping (T034 and T037, the parts for `ping`)
+
+```text
+test console::tests::ping_answers ... FAILED
+test console::tests::setenv_escapes_and_checks_values ... FAILED
+test result: FAILED. 40 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+test make_runs_ping ... FAILED
+test ping_sets_up_the_network_and_reports_the_answer ... FAILED
+test result: FAILED. 20 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.78s
+```

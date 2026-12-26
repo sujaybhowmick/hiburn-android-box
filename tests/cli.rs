@@ -261,6 +261,59 @@ fn power_cycle_problems() {
     }
 }
 
+const PING_COMMANDS: [&str; 4] = [
+    "setenv ipaddr 10.1.2.3",
+    "setenv serverip 10.1.0.9",
+    "setenv netmask 255.255.0.0",
+    "ping 10.1.0.9",
+];
+
+fn box_that_answers_ping(answer: &'static str) -> SimBox {
+    let mut replies: Vec<_> = PING_COMMANDS.map(|command| (command, "")).to_vec();
+    replies[3].1 = answer;
+    SimBox::start(Script {
+        startup: None,
+        replies,
+        ..Script::default()
+    })
+}
+
+#[test]
+fn ping_sets_up_the_network_and_reports_the_answer() {
+    for (answer, status) in [
+        ("host 10.1.0.9 is alive\r\n", 0),
+        ("ping failed; host 10.1.0.9 is not alive\r\n", 1),
+    ] {
+        let device = box_that_answers_ping(answer);
+        let output = hiburn(&[
+            "--serial-over-telnet",
+            &device.endpoint(),
+            "--no-fetch",
+            "--net-device_ip",
+            "10.1.2.3",
+            "--net-host_ip_mask",
+            "10.1.0.9/16",
+            "ping",
+        ]);
+        let message = stderr(&output);
+        assert_eq!(output.status.code(), Some(status), "{message}");
+        let expected = ["Network is fine\n", ""][status as usize];
+        assert_eq!(stdout(&output), expected);
+        assert_eq!(message.contains("is not alive"), status == 1, "{message}");
+        assert_eq!(device.commands(), PING_COMMANDS);
+    }
+}
+
+#[test]
+fn make_runs_ping() {
+    let device = box_that_answers_ping("host 10.1.0.9 is alive\r\n");
+    let telnet = format!("TELNET={}", device.endpoint());
+    let args = "ARGS=--net-device_ip 10.1.2.3 --net-host_ip_mask 10.1.0.9/16";
+    let output = make(&["ping", &telnet, "NO_FETCH=1", args]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "Network is fine\n");
+}
+
 /// Runs `printenv` with a limit of one second and returns the error.
 fn console_failure(device: &SimBox, args: &[&str]) -> String {
     let start = Instant::now();
