@@ -97,7 +97,7 @@ a small, readable codebase with few dependencies is a feature.
 
 ## Development Workflow & Quality Gates
 
-- Changes land via pull requests against `master`; CI MUST pass (syntax/lint checks and the
+- Changes land via pull requests against `main`; CI MUST pass (syntax/lint checks and the
   hardware-independent test suite) before merge.
 - Each PR MUST state whether it affects device safety (Principle I); any change touching
   persistent-storage writes requires explicit reviewer sign-off.
@@ -109,6 +109,17 @@ a small, readable codebase with few dependencies is a feature.
 - Feature work SHOULD follow the Spec Kit flow (`/speckit-specify` → `/speckit-plan` →
   `/speckit-tasks` → `/speckit-implement`), with the plan's Constitution Check gated on
   Principles I–V.
+- Every spec MUST have a GitHub issue, created before the spec. The spec directory MUST be named
+  `specs/<issue-number>-<short-name>`, with the issue number zero-padded to at least three digits
+  and the short name in lowercase kebab-case. For example, issue #12 for eMMC backup becomes
+  `specs/012-emmc-backup`. Spec numbers MUST NOT be assigned from a separate sequence, so gaps
+  between them are expected.
+- Each spec MUST be implemented on its own branch, created from `main` before implementation
+  starts and named exactly like the spec directory, for example `012-emmc-backup`. Implementation
+  commits MUST NOT be made directly on `main`.
+
+**Rationale**: One shared identifier lets anyone go from an issue to its spec, branch and pull
+request, and back, without a lookup table.
 
 ## Governance
 
@@ -120,4 +131,4 @@ a small, readable codebase with few dependencies is a feature.
 - Reviewers MUST verify compliance with the Core Principles; any justified deviation MUST be
   recorded in the plan's Complexity Tracking section.
 
-**Version**: 1.0.0 | **Ratified**: 2026-12-27 | **Last Amended**: 2026-12-27
+**Version**: 1.1.0 | **Ratified**: 2026-12-27 | **Last Amended**: 2026-12-27
