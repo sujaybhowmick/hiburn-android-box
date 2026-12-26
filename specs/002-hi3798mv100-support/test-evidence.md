@@ -129,3 +129,36 @@ test result: FAILED. 13 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out;
       2 assertion `left == right` failed: make: *** No rule to make target 'printenv'.  Stop.
       1 assertion `left == right` failed: make: *** No targets specified and no makefile found.  Stop.
 ```
+
+## Makefile as root (found on the first hardware attempt)
+
+```text
+test make_explains_missing_cargo ... FAILED
+test make_can_run_only_the_program_as_root ... FAILED
+test result: FAILED. 4 passed; 2 failed; 0 ignored; 0 measured; 13 filtered out; finished in 0.38s
+```
+
+`SUDO` as a switch:
+
+```text
+test make_explains_missing_cargo ... FAILED
+test make_switches_turn_on_and_off ... FAILED
+test result: FAILED. 4 passed; 2 failed; 0 ignored; 0 measured; 13 filtered out; finished in 0.39s
+```
+
+## Lost character (found on the real box)
+
+```text
+test console::tests::garbled_command_is_never_run ... FAILED
+test console::tests::garbled_command_is_typed_again ... FAILED
+test result: FAILED. 38 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+test printenv_when_a_character_gets_lost ... FAILED
+test result: FAILED. 19 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.09s
+```
+
+## Login prompt (the box starts Linux from its eMMC)
+
+```text
+test console::tests::running_operating_system_is_recognised ... FAILED
+test result: FAILED. 19 passed; 1 failed; 0 ignored; 0 measured; 20 filtered out; finished in 0.01s
+```

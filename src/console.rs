@@ -15,7 +15,9 @@ const CTRL_C_INTERVAL: Duration = Duration::from_millis(40);
 const DRAIN_QUIET_TIME: Duration = Duration::from_millis(300);
 const DRAIN_MAX_TIME: Duration = Duration::from_secs(3);
 const READY_LIMIT: Duration = Duration::from_secs(5);
+const TYPE_ATTEMPTS: usize = 3;
 const ECHO_LIMIT: Duration = Duration::from_secs(5);
+const ECHO_QUIET_TIME: Duration = Duration::from_secs(1);
 const REPLY_LIMIT: Duration = Duration::from_secs(60);
 const SHOWN_LINES: usize = 10;
 
@@ -113,7 +115,10 @@ impl Console {
                  Check its power, the wiring, the serial port and the baud rate."
             );
         }
-        if lines.iter().any(|line| has_shell_prompt(line)) {
+        if lines
+            .iter()
+            .any(|line| has_shell_prompt(line) || has_login_prompt(line))
+        {
             return "The box is running Android or Linux, not U-Boot.\n\
                     Power cycle it when the program asks for that."
                 .to_owned();
@@ -141,37 +146,61 @@ impl Console {
     /// Runs a command and returns its output. Not public, so that nothing outside can send commands that
     /// write to the box's storage.
     fn run(&mut self, command: &str) -> Result<Vec<String>> {
-        self.trace(&format!(">> {command}"));
-        self.transport
-            .write_all(format!("{command}\n").as_bytes())?;
-        self.check_echo(command)?;
+        self.type_command(command)?;
+        self.transport.write_all(b"\n")?;
         self.read_reply(command)
     }
 
-    fn check_echo(&mut self, command: &str) -> Result<()> {
-        let deadline = self.now() + ECHO_LIMIT;
-        let echo = loop {
-            if let Some(line) = self.take_line() {
-                break line;
+    /// Types a command without running it, and checks its echo. The box sometimes loses a character, so a
+    /// garbled command is cleared and typed again.
+    fn type_command(&mut self, command: &str) -> Result<()> {
+        let mut echo = String::new();
+        for _ in 0..TYPE_ATTEMPTS {
+            self.trace(&format!(">> {command}"));
+            self.transport.write_all(command.as_bytes())?;
+            let deadline = self.now() + ECHO_LIMIT;
+            loop {
+                echo = self.typed_text();
+                if echo == command {
+                    self.pending.clear();
+                    return Ok(());
+                }
+                if self.now() >= deadline || !self.receive(ECHO_QUIET_TIME)? {
+                    break;
+                }
             }
-            if self.now() >= deadline {
-                break self.partial_line();
-            }
-            self.receive(deadline - self.now())?;
-        };
-        if echo.ends_with(command) {
-            return Ok(());
+            self.trace(&format!("Garbled, the box received: {echo}"));
+            self.transport.write_all(CTRL_C)?;
+            self.drain()?;
         }
         Err(Error::new(format!(
-            "The box received a garbled command.\n  sent:     {command}\n  received: {echo}"
+            "The box received a garbled command {TYPE_ATTEMPTS} times. It was not run.\n  \
+             sent:     {command}\n  received: {echo}"
         )))
+    }
+
+    /// What follows the prompt, if there is one, on the line that isn't complete yet
+    fn typed_text(&self) -> String {
+        let start = self.pending.iter().rposition(|byte| *byte == b'\n');
+        let line = clean(&self.pending[start.map_or(0, |end| end + 1)..]);
+        self.prompts
+            .iter()
+            .find_map(|prompt| line.strip_prefix(prompt))
+            .unwrap_or(&line)
+            .trim_start()
+            .to_owned()
     }
 
     fn read_reply(&mut self, command: &str) -> Result<Vec<String>> {
         let deadline = self.now() + REPLY_LIMIT;
         let mut reply = Vec::new();
+        let mut is_first = true;
         loop {
             while let Some(line) = self.take_line() {
+                // The echo of Enter
+                if std::mem::take(&mut is_first) && line.is_empty() {
+                    continue;
+                }
                 if self.is_prompt(&line) {
                     return Ok(reply);
                 }
@@ -262,6 +291,12 @@ fn format_lines(lines: &[&str]) -> String {
         return String::new();
     }
     format!("\nLast lines received:\n  {}", lines.join("\n  "))
+}
+
+/// Recognises `box login:`, also with a name typed after it.
+fn has_login_prompt(line: &str) -> bool {
+    let mut words = line.split_whitespace();
+    words.next().is_some_and(|host| host != "last") && words.next() == Some("login:")
 }
 
 /// Recognises prompts such as `130|root@Hi3798MV100:/ #`, also after the `^C` that a shell shows.
@@ -469,12 +504,32 @@ mod tests {
     }
 
     #[test]
-    fn garbled_echo() {
-        for script in [vec![data("printnv\r\nfastboot# ")], vec![]] {
-            let fake = Fake::new(script);
+    fn garbled_command_is_typed_again() {
+        // Seen on the real box: it received "rintenv"
+        let fake = Fake::default()
+            .on_ctrl_c("<INTERRUPT>\r\nfastboot# ")
+            .reply("printenv", [data("a=1\r\nfastboot# ")])
+            .losing(2);
+        assert_eq!(console(&fake).printenv().unwrap(), ["a=1"]);
+        let sent = fake.sent_bytes();
+        assert_eq!(sent, b"printenv\x03printenv\x03printenv\n");
+        assert!(fake.now() < seconds(5));
+    }
+
+    #[test]
+    fn garbled_command_is_never_run() {
+        for fake in [
+            Fake::default() // loses a character every time
+                .on_ctrl_c("<INTERRUPT>\r\nfastboot# ")
+                .reply("printenv", [data("a=1\r\nfastboot# ")])
+                .losing(99),
+            Fake::default(), // no echo at all
+        ] {
             let message = console(&fake).printenv().unwrap_err().to_string();
+            assert!(message.contains("garbled"), "{message}");
             assert!(message.contains("printenv"), "{message}");
-            assert!(fake.now() < seconds(7));
+            assert!(!fake.sent_bytes().contains(&b'\n'));
+            assert!(fake.now() < seconds(10));
         }
     }
 
@@ -543,6 +598,8 @@ mod tests {
             "^C130|root@Hi3798MV100:/ # ",
             "shell@box:/ $ ",
             "user@box:~/work$ ",
+            "\r\nDebian GNU/Linux 13 box ttyAMA0\r\n\r\nbox login: ",
+            "box login: root\r\nPassword: ",
             "root@Hi3798MV100:/ # \r\nrtk_btusb: noise\r\n",
         ] {
             let message = failure(&Fake::new([data(text)]));
@@ -550,7 +607,12 @@ mod tests {
             assert!(message.contains("ower cycle"), "{message}");
             assert!(!message.contains("--prompt"), "{message}");
         }
-        for text in ["mail user@box: hello\r\n", "@:#\r\n", "a@b #\r\n"] {
+        for text in [
+            "mail user@box: hello\r\n",
+            "@:#\r\n",
+            "a@b #\r\n",
+            "last login: never\r\n",
+        ] {
             let message = failure(&Fake::new([data(text)]));
             assert!(!message.contains("Android or Linux"), "{text}: {message}");
         }

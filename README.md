@@ -6,8 +6,9 @@ serial port. It is a Rust rewrite of the Python version of HiBurn, part of the O
 Supported: boxes with 1 GB of RAM, eMMC and the vendor's *Fastboot 3.3.0* (a U-Boot variant, not Android's
 fastboot). IP cameras are not supported.
 
-> **Status:** `printenv` works against a simulated box. It has not been confirmed on a real box yet.
+> **Status:** `printenv` works against a simulated box. On a real box it passed 10 of 10 power cycles.
 > Network transfers and booting are planned.
+> [Testing on a real box](docs/testing-on-a-real-box.md) explains how to check it.
 
 Nothing this tool does is saved on the box: a power cycle brings the original system back.
 
@@ -51,6 +52,7 @@ make printenv NO_FETCH=1
 | `TELNET` | none | `--serial-over-telnet`, used instead of `SERIAL` |
 | `RESET_CMD` | none | `--reset-cmd` |
 | `NO_FETCH` | none | `--no-fetch`, when set to `1` |
+| `SUDO` | none | Running the program with `sudo`, when set to `1`. The build still runs as you. Don't use `sudo make`: root usually has no Rust |
 | `ARGS` | none | Any other options that go before the action |
 
 If an action fails, `make` ends with status 2, whatever the program's own status was.

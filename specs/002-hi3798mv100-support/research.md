@@ -121,6 +121,16 @@
   `;` is escaped as in PY. A test runs every action and checks each command sent against that list.
 - **Rationale**: FR-012. A line break inside a host name would otherwise start a second command.
 
+### Lost characters
+
+- **Found on the box (2026-12-27)**: after a successful interruption the box received `rintenv` instead of
+  `printenv`.
+- **Decision**: For every command, send the text without Enter, compare the echo, then send Enter. If it differs,
+  send Ctrl+C and type it again, 3 times at most. PY does this only for `mmc write`, without retrying.
+- **Rationale**: A garbled command never runs, so retrying is safe. The cause is not proven. In SDK
+  `common/console.c`, `ctrlc()` reads and drops any waiting character that isn't Ctrl+C; noise on the line
+  would look the same.
+
 ## R11. Tests without hardware
 
 - **Decision**: Three levels.
@@ -150,10 +160,26 @@ To be listed in the README:
 | Default host name for Linux | `camera1` | `hi3798mv100` |
 | Empty files | sent | refused, as the box cannot confirm them |
 
+## Hardware results
+
+**2026-12-27, H1, attempt before the retry was added: failed.** The startup was interrupted and the prompt
+reached, but the box received `rintenv` (see R10). Fixed since; not counted below.
+
+**2026-12-27, H1: 10 of 10 power cycles passed**, in a row, with the retry in place. Each run ended within the
+60-second limit. Whether each took less than 30 seconds from power-on (SC-001) was not reported yet, and the number
+of `Garbled` lines was not recorded.
+
+- `bootdelay=0`, as expected: the Ctrl+C has to be waiting already.
+- The box is **not** set to start Android. Its `bootcmd` loads a kernel from the `fastplaybak` partition, and its
+  root filesystem is on `system`, which is what Python's `autostart` sets up. For H2 and H6, "Android" therefore
+  means the Linux that is installed.
+- `verify=n` and `signature_check` are still set (relevant to Story 4).
+
 ## Still to confirm on the box
 
 | Item | Settled by | If it differs |
 |------|------------|---------------|
-| Interruption works in 10 of 10 power cycles | H1 | Stories 3 and 4 wait; Story 2 can still be finished |
+| How often characters get lost (`Garbled` with `--verbose`) | H1 | Look for the cause, if it is more than occasional |
+| Variables appear within 30 seconds of power-on | H1, time still to be reported | Look for the delay |
 | YMODEM works with the box's own bootloader build | H5 | Adjust R6; TFTP is unaffected |
 | Kernel boots with an uploaded root filesystem | H5 | Story 4 stays unconfirmed |

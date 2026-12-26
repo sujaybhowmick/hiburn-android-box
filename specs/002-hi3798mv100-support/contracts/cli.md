@@ -60,7 +60,7 @@ mem=<bytes> console=<console> ip=<device>:<host>:<gw>:<mask>:<name>::off:<dns1>:
 ## Make targets
 
 `make <action>` runs each implemented action, and `make` lists them. Variables: `SERIAL`
-(`/dev/ttyUSB0:115200`), `TELNET`, `RESET_CMD`, `NO_FETCH=1`, and `ARGS` for any other option before the
+(`/dev/ttyUSB0:115200`), `TELNET`, `RESET_CMD`, `NO_FETCH=1`, `SUDO=1` to run only the program as root, and `ARGS` for any other option before the
 action. `make` itself exits with 2 on any failure.
 
 ## Output and exit status
@@ -82,7 +82,7 @@ action. `make` itself exits with 2 on any failure.
 | Nothing received | "nothing received"; check power, wiring, port and baud rate |
 | No known prompt | last 10 lines received; how to use `--prompt` |
 | Operating system started | that startup was not interrupted; power cycle and retry |
-| Android or Linux shell prompt seen | that the box is not in its bootloader; power cycle. Must not suggest `--prompt` |
+| Android or Linux shell or login prompt seen | that the box is not in its bootloader; power cycle. Must not suggest `--prompt` |
 | `--no-fetch` without a prompt | the above, and retry without `--no-fetch` |
 | Keyboard input closed while asking for a power cycle | use `--reset-cmd` or `--no-fetch` |
 | `--reset-cmd` fails | the command and its exit status |
@@ -95,6 +95,7 @@ action. `make` itself exits with 2 on any failure.
 | `TFTP error` from the box | the error itself, reported at once |
 | No reply for 60 seconds, or no progress for 60 seconds | the command and the last lines received |
 | `Unknown command` | the command's name |
+| Command garbled 3 times | what was sent and received, and that it was not run |
 | Prompt returns after `bootm` | that the kernel did not start, and the last lines received |
 
 Unsafe writes, unreadable files and `download_sf` are refused before connecting to the box.

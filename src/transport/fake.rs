@@ -39,6 +39,8 @@ struct State {
     script: VecDeque<Item>,
     replies: Vec<(String, Vec<Item>)>,
     on_ctrl_c: Vec<u8>,
+    typed: Vec<u8>,
+    lost: u32,
     sent: Vec<(Duration, Vec<u8>)>,
 }
 
@@ -57,7 +59,13 @@ impl Fake {
         self.0.borrow_mut().script.extend(items);
     }
 
-    /// The echo is added automatically, the prompt is not.
+    /// The first characters of this many commands get lost on the way.
+    pub fn losing(self, count: u32) -> Self {
+        self.0.borrow_mut().lost = count;
+        self
+    }
+
+    /// The echo is added automatically, the prompt is not. Without any reply, nothing is echoed.
     pub fn reply(self, command: &str, items: impl IntoIterator<Item = Item>) -> Self {
         let reply = (command.to_owned(), items.into_iter().collect());
         self.0.borrow_mut().replies.push(reply);
@@ -88,6 +96,18 @@ impl Fake {
 }
 
 impl State {
+    fn press_enter(&mut self, line: &[u8]) {
+        let reply = self
+            .replies
+            .iter()
+            .find(|(expected, _)| expected.as_bytes() == line)
+            .map(|(_, items)| items.clone());
+        if let Some(items) = reply {
+            self.script.push_back(data("\r\n"));
+            self.script.extend(items);
+        }
+    }
+
     fn pass(&mut self, time: Duration) {
         self.now += time;
         assert!(self.now <= MAX_TIME, "still waiting after {MAX_TIME:?}");
@@ -139,15 +159,23 @@ impl Transport for Fake {
             let answer = state.on_ctrl_c.clone();
             state.script.push_back(Item::Data(answer));
         }
-        if let Some(command) = bytes.strip_suffix(b"\n") {
-            let reply = state
-                .replies
-                .iter()
-                .find(|(expected, _)| expected.as_bytes() == command)
-                .map(|(_, items)| items.clone());
-            if let Some(items) = reply {
-                state.script.push_back(data([command, b"\r\n"].concat()));
-                state.script.extend(items);
+        for &byte in bytes {
+            match byte {
+                b'\n' => {
+                    let line = std::mem::take(&mut state.typed);
+                    state.press_enter(&line);
+                }
+                0x03 => state.typed.clear(),
+                _ if state.typed.is_empty() && state.lost > 0 && !state.replies.is_empty() => {
+                    state.lost -= 1;
+                    state.typed.push(0); // not shown, but makes the line a different one
+                }
+                _ => {
+                    state.typed.push(byte);
+                    if !state.replies.is_empty() {
+                        state.script.push_back(data([byte]));
+                    }
+                }
             }
         }
         Ok(())

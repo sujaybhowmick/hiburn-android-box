@@ -142,7 +142,7 @@ H3 and H4
 - [ ] T038 [P] [US3] Implement the device facts and both checks in src/device.rs, following data-model.md `Device.Write window`, `Device.Write alignment` and `Device.Chip line in the startup log`
 - [ ] T039 [P] [US3] Implement the server in src/tftp.rs (research.md R5)
 - [ ] T040 [P] [US3] Implement `setenv`, `ping` and `tftp` in src/console.rs
-- [ ] T041 [US3] Implement `ping`, `upload`, `download` and the `download_sf` refusal in src/actions.rs, check writes before connecting in src/lib.rs, and add a Makefile target for each action, with a way to run it as root without building as root (depends on T038, T039, T040)
+- [ ] T041 [US3] Implement `ping`, `upload`, `download` and the `download_sf` refusal in src/actions.rs, check writes before connecting in src/lib.rs, and add a Makefile target for each action (depends on T038, T039, T040)
 - [ ] T042 [US3] Add the actions, the write window, the network setup and its undo steps to README.md
 - [ ] T043 [US3] HARDWARE: Run steps H3, H4 and H6 of specs/002-hi3798mv100-support/quickstart.md and record the results in specs/002-hi3798mv100-support/research.md
 

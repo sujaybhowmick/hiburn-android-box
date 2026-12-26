@@ -2,8 +2,11 @@
 
 mod common;
 
+use std::fs::Permissions;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
@@ -196,6 +199,24 @@ fn printenv_without_power_cycle() {
 }
 
 #[test]
+fn printenv_when_a_character_gets_lost() {
+    let device = SimBox::start(Script {
+        garbled: 1,
+        ..Script::default()
+    });
+    let output = hiburn(&[
+        "--serial-over-telnet",
+        &device.endpoint(),
+        "--reset-cmd",
+        &device.power_command(),
+        "printenv",
+    ]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(stdout(&output), VARIABLES);
+    assert_eq!(device.commands(), ["printenv"], "a garbled one was run");
+}
+
+#[test]
 fn printenv_with_an_extra_prompt() {
     let device = SimBox::start(Script {
         prompt: "myboard> ",
@@ -353,4 +374,41 @@ fn make_has_a_target_for_every_action() {
         let line = format!("make {name} ");
         assert!(targets.contains(&line), "no {name} in:\n{targets}");
     }
+}
+
+#[test]
+fn make_switches_turn_on_and_off() {
+    // A `sudo` that only shows what it was asked to run
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("fake-sudo");
+    std::fs::create_dir_all(&dir).unwrap();
+    let sudo = dir.join("sudo");
+    std::fs::write(&sudo, "#!/bin/sh\necho \"sudo $*\"\n").unwrap();
+    std::fs::set_permissions(&sudo, Permissions::from_mode(0o755)).unwrap();
+    let path = format!("PATH={}:{}", dir.display(), env!("PATH"));
+
+    let program = env!("CARGO_BIN_EXE_hiburn-android-box");
+    let serial = "SERIAL=/nonexistent/tty";
+    for (switches, options) in [
+        (vec!["SUDO=1"], ""),
+        (vec!["SUDO=1", "NO_FETCH=0"], ""),
+        (vec!["SUDO=1", "NO_FETCH=1"], " --no-fetch"),
+    ] {
+        let output = make(&[&["printenv", serial, &path], &switches[..]].concat());
+        assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+        let expected = format!("sudo {program} --serial /nonexistent/tty{options} printenv\n");
+        assert_eq!(stdout(&output), expected);
+    }
+    for switch in ["SUDO=0", "SUDO="] {
+        let output = make(&["printenv", serial, &path, switch]);
+        assert_eq!(stdout(&output), "", "{switch}");
+        assert!(stderr(&output).contains("Can't open serial port"));
+    }
+}
+
+#[test]
+fn make_explains_missing_cargo() {
+    let output = make(&["printenv", "CARGO=/nonexistent/cargo"]);
+    assert_ne!(output.status.code(), Some(0));
+    let message = stderr(&output);
+    assert!(message.contains("make printenv SUDO=1"), "{message}");
 }

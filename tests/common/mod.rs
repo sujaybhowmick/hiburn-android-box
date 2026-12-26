@@ -19,6 +19,8 @@ pub struct Script {
     pub startup: Option<String>,
     pub prompt: &'static str,
     pub replies: Vec<(&'static str, &'static str)>,
+    /// How many commands lose their first character on the way
+    pub garbled: usize,
     /// Whether Ctrl+C stops the startup
     pub interruptible: bool,
 }
@@ -33,6 +35,7 @@ impl Default for Script {
                 "printenv",
                 "bootdelay=0\r\nbaudrate=115200\r\n\r\nEnvironment size: 1024/65532 bytes\r\n",
             )],
+            garbled: 0,
             interruptible: true,
         }
     }
@@ -140,7 +143,13 @@ impl Device {
                         let command = String::from_utf8(std::mem::take(&mut line)).unwrap();
                         self.answer(&mut stream, command)?;
                     }
-                    _ => line.push(byte),
+                    _ if line.is_empty() && self.script.garbled > 0 => {
+                        self.script.garbled -= 1;
+                    }
+                    _ => {
+                        line.push(byte);
+                        stream.write_all(&[byte])?;
+                    }
                 }
             }
         }
@@ -154,7 +163,7 @@ impl Device {
             .find(|(name, _)| *name == command)
             .map(|(_, reply)| reply.to_string())
             .unwrap_or_else(|| format!("Unknown command '{command}' - try 'help'\r\n"));
-        let output = format!("{command}\r\n{reply}{}", self.script.prompt);
+        let output = format!("\r\n{reply}{}", self.script.prompt);
         self.commands.lock().unwrap().push(command);
         stream.write_all(output.as_bytes())
     }

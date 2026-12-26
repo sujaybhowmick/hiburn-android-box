@@ -62,7 +62,8 @@ WAITING --limit, no data--------> FAILED: nothing received
 WAITING --limit, shell prompt---> FAILED: Android or Linux is running
 WAITING --limit, other data-----> FAILED: no known prompt, last 10 lines shown
 
-READY --command--> echo checked --> RUNNING --prompt--> READY
+READY --typed, echo equal--> Enter sent --> RUNNING --prompt--> READY
+READY --typed, echo differs--> Ctrl+C sent --> READY, or FAILED after 3 times
 RUNNING --"Unknown command"-------------------> FAILED
 RUNNING --60 s, or 60 s without progress------> Ctrl+C sent --> FAILED
 ```
