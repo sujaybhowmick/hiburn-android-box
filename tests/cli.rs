@@ -1,0 +1,356 @@
+//! Runs the real program.
+
+mod common;
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpListener;
+use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
+
+use common::{Script, SimBox};
+
+fn hiburn(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_hiburn-android-box"))
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap()
+}
+
+fn stdout(output: &Output) -> String {
+    String::from_utf8(output.stdout.clone()).unwrap()
+}
+
+fn stderr(output: &Output) -> String {
+    String::from_utf8(output.stderr.clone()).unwrap()
+}
+
+/// A localhost port where nobody listens
+fn free_port() -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.local_addr().unwrap().port().to_string()
+}
+
+#[test]
+fn help_shows_options_with_defaults() {
+    let output = hiburn(&["--help"]);
+    assert_eq!(output.status.code(), Some(0));
+    let help = stdout(&output);
+    for expected in [
+        "--serial ",
+        "--serial-over-telnet ",
+        "-n, --no-fetch",
+        "--reset-cmd ",
+        "--prompt ",
+        "--console-timeout ",
+        "[default: 60]",
+        "--device ",
+        "[default: hi3798mv100]",
+        "-C, --config ",
+        "-v, --verbose",
+        "--net-device_ip ",
+        "[default: 192.168.10.101]",
+        "--net-host_ip_mask ",
+        "[default: 192.168.10.2/24]",
+        "--mem-start_addr ",
+        "[default: 0x00000000]",
+        "--mem-alignment ",
+        "[default: 64K]",
+        "--mem-linux_size ",
+        "[default: 512M]",
+        "--mem-uboot_size ",
+        "[default: 512K]",
+        "--linux_console ",
+        "[default: ttyAMA0,115200]",
+        "the chip can't be checked",
+        "printenv",
+    ] {
+        assert!(help.contains(expected), "{expected:?} is missing:\n{help}");
+    }
+}
+
+#[test]
+fn wrong_usage_has_status_2() {
+    let connection = ["--serial", "/nonexistent/tty"];
+    for (args, expected) in [
+        (vec!["printenv"], "--serial"),
+        (
+            vec!["--serial", "a", "--serial-over-telnet", "1", "printenv"],
+            "cannot be used with",
+        ),
+        (connection.to_vec(), "Usage"),
+        (
+            [&connection[..], &["--device", "camera", "printenv"]].concat(),
+            "hi3798mv100",
+        ),
+        (
+            [&connection[..], &["--prompt", " ", "printenv"]].concat(),
+            "must not be empty",
+        ),
+        (
+            [&connection[..], &["--console-timeout", "0", "printenv"]].concat(),
+            "above 0",
+        ),
+        (
+            [&connection[..], &["--console-timeout", "nan", "printenv"]].concat(),
+            "above 0",
+        ),
+        (
+            [&connection[..], &["--net-device_ip", "box", "printenv"]].concat(),
+            "--net-device_ip",
+        ),
+        (vec!["--serial", "t:1:8X1", "printenv"], "--serial"),
+    ] {
+        let output = hiburn(&args);
+        let message = stderr(&output);
+        assert_eq!(output.status.code(), Some(2), "{args:?}: {message}");
+        assert!(message.contains(expected), "{args:?}: {message}");
+        assert_eq!(stdout(&output), "");
+    }
+}
+
+#[test]
+fn failures_have_status_1_and_go_to_stderr() {
+    let port = free_port();
+    let endpoint = format!("127.0.0.1:{port}");
+    for args in [
+        ["--serial-over-telnet", &endpoint, "printenv"],
+        // Shortened, as Python's parser allows
+        ["--serial-o", &endpoint, "printenv"],
+    ] {
+        let output = hiburn(&args);
+        let message = stderr(&output);
+        assert_eq!(output.status.code(), Some(1), "{message}");
+        assert!(message.starts_with("Error: "), "{message}");
+        assert!(message.contains(&endpoint), "{message}");
+        assert_eq!(stdout(&output), "");
+    }
+}
+
+#[test]
+fn settings_file_is_checked_before_connecting() {
+    let output = hiburn(&[
+        "-C",
+        "/nonexistent/hiburn.json",
+        "--serial",
+        "/nonexistent/tty",
+        "printenv",
+    ]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(stderr(&output).contains("/nonexistent/hiburn.json"));
+}
+
+const VARIABLES: &str = "bootdelay=0\nbaudrate=115200\n\nEnvironment size: 1024/65532 bytes\n";
+
+#[test]
+fn printenv_after_reset_command() {
+    let device = SimBox::start(Script::default());
+    let reset = format!("echo noise; {}", device.power_command());
+    let output = hiburn(&[
+        "--serial-over-telnet",
+        &device.endpoint(),
+        "--reset-cmd",
+        &reset,
+        "printenv",
+    ]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(stdout(&output), VARIABLES);
+    assert_eq!(device.commands(), ["printenv"]);
+}
+
+#[test]
+fn printenv_after_the_user_switches_the_power() {
+    let device = SimBox::start(Script::default());
+    let mut program = Command::new(env!("CARGO_BIN_EXE_hiburn-android-box"))
+        .args(["--serial-over-telnet", &device.endpoint(), "printenv"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut messages = BufReader::new(program.stderr.take().unwrap()).lines();
+    let asked = messages.next().unwrap().unwrap();
+    assert!(asked.contains("OFF") && asked.contains("Enter"), "{asked}");
+    program.stdin.take().unwrap().write_all(b"\n").unwrap();
+    let asked = messages.next().unwrap().unwrap();
+    assert!(asked.contains("ON"), "{asked}");
+    device.power_on();
+
+    let mut variables = String::new();
+    let mut output = program.stdout.take().unwrap();
+    output.read_to_string(&mut variables).unwrap();
+    assert_eq!(program.wait().unwrap().code(), Some(0));
+    assert_eq!(variables, VARIABLES);
+}
+
+#[test]
+fn printenv_without_power_cycle() {
+    let device = SimBox::start(Script {
+        startup: None,
+        ..Script::default()
+    });
+    let output = hiburn(&["--serial-over-telnet", &device.endpoint(), "-n", "printenv"]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(stdout(&output), VARIABLES);
+    assert_eq!(device.commands(), ["printenv"]);
+}
+
+#[test]
+fn printenv_with_an_extra_prompt() {
+    let device = SimBox::start(Script {
+        prompt: "myboard> ",
+        ..Script::default()
+    });
+    let output = hiburn(&[
+        "--serial-over-telnet",
+        &device.endpoint(),
+        "--reset-cmd",
+        &device.power_command(),
+        "--prompt",
+        "other$",
+        "--prompt",
+        "myboard> ",
+        "printenv",
+    ]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(stdout(&output), VARIABLES);
+}
+
+#[test]
+fn power_cycle_problems() {
+    for (args, expected) in [
+        (vec![], vec!["--reset-cmd", "--no-fetch"]), // the keyboard input is closed
+        (vec!["--reset-cmd", "exit 3"], vec!["exit 3", "status: 3"]),
+    ] {
+        let device = SimBox::start(Script::default());
+        let endpoint = device.endpoint();
+        let args = [
+            &["--serial-over-telnet", endpoint.as_str()],
+            &args[..],
+            &["printenv"],
+        ]
+        .concat();
+        let output = hiburn(&args);
+        let message = stderr(&output);
+        assert_eq!(output.status.code(), Some(1), "{message}");
+        let message = message.split("Error: ").nth(1).unwrap_or_default();
+        for expected in expected {
+            assert!(message.contains(expected), "{message}");
+        }
+    }
+}
+
+/// Runs `printenv` with a limit of one second and returns the error.
+fn console_failure(device: &SimBox, args: &[&str]) -> String {
+    let start = Instant::now();
+    let endpoint = device.endpoint();
+    let common = ["--serial-over-telnet", &endpoint, "--console-timeout", "1"];
+    let output = hiburn(&[&common, args, &["printenv"]].concat());
+    let message = stderr(&output);
+    assert!(start.elapsed() < Duration::from_secs(6), "{message}");
+    assert_eq!(output.status.code(), Some(1), "{message}");
+    assert_eq!(stdout(&output), "");
+    assert_eq!(device.commands(), [""; 0]);
+    let (_, error) = message.split_once("Error: ").expect(&message);
+    error.to_owned()
+}
+
+#[test]
+fn silent_box_is_explained() {
+    let device = SimBox::start(Script::default());
+    let message = console_failure(&device, &["--reset-cmd", "true"]);
+    assert!(message.contains("Nothing received"), "{message}");
+}
+
+#[test]
+fn unknown_prompt_is_explained() {
+    let device = SimBox::start(Script {
+        prompt: "myboard> ",
+        ..Script::default()
+    });
+    let message = console_failure(&device, &["--reset-cmd", &device.power_command()]);
+    assert!(message.contains("--prompt"), "{message}");
+    assert!(message.contains("myboard> "), "{message}");
+}
+
+#[test]
+fn started_system_is_explained() {
+    let device = SimBox::start(Script {
+        interruptible: false,
+        ..Script::default()
+    });
+    let message = console_failure(&device, &["--reset-cmd", &device.power_command()]);
+    assert!(message.contains("not interrupted"), "{message}");
+}
+
+#[test]
+fn running_android_is_explained() {
+    let device = SimBox::start(Script {
+        startup: None,
+        prompt: "root@Hi3798MV100:/ # ",
+        ..Script::default()
+    });
+    let message = console_failure(&device, &["--no-fetch"]);
+    assert!(message.contains("Android or Linux"), "{message}");
+    assert!(message.contains("without --no-fetch"), "{message}");
+}
+
+/// Runs the Makefile with the program that is being tested, without building anything.
+fn make(args: &[&str]) -> Output {
+    let program = format!("BIN={}", env!("CARGO_BIN_EXE_hiburn-android-box"));
+    Command::new("make")
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .env_remove("MAKEFLAGS")
+        .args([&["CARGO=true", program.as_str()], args].concat())
+        .stdin(Stdio::null())
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn make_runs_printenv() {
+    let device = SimBox::start(Script::default());
+    let telnet = format!("TELNET={}", device.endpoint());
+    // Quotes and spaces have to survive
+    let reset = format!("RESET_CMD=echo \"it's on\"; {}", device.power_command());
+    let output = make(&["printenv", &telnet, &reset]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(stdout(&output), VARIABLES);
+    assert!(stderr(&output).contains("it's on"));
+}
+
+#[test]
+fn make_passes_other_options() {
+    let device = SimBox::start(Script {
+        startup: None,
+        prompt: "myboard> ",
+        ..Script::default()
+    });
+    let telnet = format!("TELNET={}", device.endpoint());
+    let args = "ARGS=--verbose --prompt 'myboard>'";
+    let output = make(&["printenv", &telnet, "NO_FETCH=1", args]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(stdout(&output), VARIABLES);
+    assert!(stderr(&output).contains(">> printenv"));
+}
+
+#[test]
+fn make_uses_the_serial_port_and_reports_failures() {
+    let output = make(&["printenv", "SERIAL=/nonexistent/tty"]);
+    assert_ne!(output.status.code(), Some(0));
+    assert!(stderr(&output).contains("Error: Can't open serial port /nonexistent/tty"));
+}
+
+#[test]
+fn make_has_a_target_for_every_action() {
+    let help = stdout(&hiburn(&["--help"]));
+    let actions = help.split_once("Actions:").unwrap().1;
+    let actions = actions.split_once("Options:").unwrap().0;
+    let output = make(&[]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let targets = stdout(&output);
+    for name in actions.lines().filter_map(|l| l.split_whitespace().next()) {
+        let line = format!("make {name} ");
+        assert!(targets.contains(&line), "no {name} in:\n{targets}");
+    }
+}

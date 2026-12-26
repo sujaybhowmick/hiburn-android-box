@@ -1,0 +1,573 @@
+//! The U-Boot console.
+
+use std::time::Duration;
+
+use crate::error::{Error, Result};
+use crate::transport::Transport;
+
+/// Time since some fixed moment
+pub type Clock = Box<dyn Fn() -> Duration>;
+
+const PROMPT: &str = "fastboot#";
+const CTRL_C: &[u8] = b"\x03";
+/// With `bootdelay=0` U-Boot checks for Ctrl+C only once, so one has to be waiting already.
+const CTRL_C_INTERVAL: Duration = Duration::from_millis(40);
+const DRAIN_QUIET_TIME: Duration = Duration::from_millis(300);
+const DRAIN_MAX_TIME: Duration = Duration::from_secs(3);
+const READY_LIMIT: Duration = Duration::from_secs(5);
+const ECHO_LIMIT: Duration = Duration::from_secs(5);
+const REPLY_LIMIT: Duration = Duration::from_secs(60);
+const SHOWN_LINES: usize = 10;
+
+pub struct Console {
+    transport: Box<dyn Transport>,
+    clock: Clock,
+    prompts: Vec<String>,
+    verbose: bool,
+    startup_log: Vec<String>,
+    /// Received, but not a complete line yet. The prompt never is.
+    pending: Vec<u8>,
+}
+
+impl Console {
+    pub fn new(
+        transport: Box<dyn Transport>,
+        clock: Clock,
+        extra_prompts: &[String],
+        verbose: bool,
+    ) -> Self {
+        let mut prompts = vec![PROMPT.to_owned()];
+        prompts.extend_from_slice(extra_prompts);
+        Self {
+            transport,
+            clock,
+            prompts,
+            verbose,
+            startup_log: Vec::new(),
+            pending: Vec::new(),
+        }
+    }
+
+    /// Lines received while waiting for the prompt
+    pub fn startup_log(&self) -> &[String] {
+        &self.startup_log
+    }
+
+    pub fn discard_input(&mut self) -> Result<()> {
+        self.pending.clear();
+        self.transport.discard_input()
+    }
+
+    /// Keeps sending Ctrl+C while the box starts, until the prompt appears.
+    pub fn interrupt_startup(&mut self, limit: Duration) -> Result<()> {
+        self.reach_prompt(limit, "")
+    }
+
+    /// For a box that is at its prompt already. An empty line must not be used to find out, because U-Boot
+    /// repeats its last command then.
+    pub fn expect_prompt(&mut self, limit: Duration) -> Result<()> {
+        let advice = "\nThe box isn't ready for commands. Retry without --no-fetch.";
+        self.reach_prompt(limit.min(READY_LIMIT), advice)
+    }
+
+    fn reach_prompt(&mut self, limit: Duration, advice: &str) -> Result<()> {
+        self.trace("Sending Ctrl+C until the prompt appears");
+        let deadline = self.now() + limit;
+        let mut next_ctrl_c = self.now();
+        loop {
+            if self.now() >= next_ctrl_c {
+                next_ctrl_c = self.now() + CTRL_C_INTERVAL;
+                self.transport.write_all(CTRL_C)?;
+            }
+            self.receive(next_ctrl_c.saturating_sub(self.now()))?;
+            while let Some(line) = self.take_line() {
+                if self.starts_with_prompt(&line) {
+                    return self.drain();
+                }
+                let has_started = line.starts_with("Starting kernel");
+                self.startup_log.push(line);
+                if has_started {
+                    return Err(Error::new(format!(
+                        "Startup was not interrupted: the operating system is starting.\n\
+                         Power cycle the box and retry.{advice}"
+                    )));
+                }
+            }
+            if self.starts_with_prompt(&self.partial_line()) {
+                return self.drain();
+            }
+            if self.now() >= deadline {
+                return Err(Error::new(self.explain_missing_prompt(limit) + advice));
+            }
+        }
+    }
+
+    fn explain_missing_prompt(&self, limit: Duration) -> String {
+        let seconds = limit.as_secs_f64();
+        let mut lines = self.startup_log.clone();
+        lines.push(self.partial_line());
+        let lines = last_lines(&lines);
+        if lines.is_empty() {
+            return format!(
+                "Nothing received from the box in {seconds} seconds.\n\
+                 Check its power, the wiring, the serial port and the baud rate."
+            );
+        }
+        if lines.iter().any(|line| has_shell_prompt(line)) {
+            return "The box is running Android or Linux, not U-Boot.\n\
+                    Power cycle it when the program asks for that."
+                .to_owned();
+        }
+        format!(
+            "No known U-Boot prompt appeared in {seconds} seconds.{}\n\
+             If the last one is your box's prompt, pass it with --prompt.",
+            format_lines(&lines)
+        )
+    }
+
+    /// Drops the additional prompts caused by repeated Ctrl+C.
+    fn drain(&mut self) -> Result<()> {
+        let deadline = self.now() + DRAIN_MAX_TIME;
+        while self.now() < deadline && self.receive(DRAIN_QUIET_TIME)? {}
+        self.pending.clear();
+        self.trace("The prompt is ready");
+        Ok(())
+    }
+
+    pub fn printenv(&mut self) -> Result<Vec<String>> {
+        self.run("printenv")
+    }
+
+    /// Runs a command and returns its output. Not public, so that nothing outside can send commands that
+    /// write to the box's storage.
+    fn run(&mut self, command: &str) -> Result<Vec<String>> {
+        self.trace(&format!(">> {command}"));
+        self.transport
+            .write_all(format!("{command}\n").as_bytes())?;
+        self.check_echo(command)?;
+        self.read_reply(command)
+    }
+
+    fn check_echo(&mut self, command: &str) -> Result<()> {
+        let deadline = self.now() + ECHO_LIMIT;
+        let echo = loop {
+            if let Some(line) = self.take_line() {
+                break line;
+            }
+            if self.now() >= deadline {
+                break self.partial_line();
+            }
+            self.receive(deadline - self.now())?;
+        };
+        if echo.ends_with(command) {
+            return Ok(());
+        }
+        Err(Error::new(format!(
+            "The box received a garbled command.\n  sent:     {command}\n  received: {echo}"
+        )))
+    }
+
+    fn read_reply(&mut self, command: &str) -> Result<Vec<String>> {
+        let deadline = self.now() + REPLY_LIMIT;
+        let mut reply = Vec::new();
+        loop {
+            while let Some(line) = self.take_line() {
+                if self.is_prompt(&line) {
+                    return Ok(reply);
+                }
+                if line.starts_with("Unknown command '") {
+                    return Err(Error::new(format!(
+                        "The box's U-Boot can't do this: {line}"
+                    )));
+                }
+                reply.push(line);
+            }
+            if self.is_prompt(&self.partial_line()) {
+                self.pending.clear();
+                return Ok(reply);
+            }
+            if self.now() >= deadline {
+                self.transport.write_all(CTRL_C)?; // leaves the box at its prompt
+                reply.push(self.partial_line());
+                return Err(Error::new(format!(
+                    "U-Boot's command '{command}' didn't finish in {} seconds.{}",
+                    REPLY_LIMIT.as_secs(),
+                    format_lines(&last_lines(&reply))
+                )));
+            }
+            self.receive(deadline - self.now())?;
+        }
+    }
+
+    /// Waits for more input. Returns whether any has arrived.
+    fn receive(&mut self, timeout: Duration) -> Result<bool> {
+        let mut buf = [0; 64];
+        let count = self.transport.read(&mut buf, timeout)?;
+        self.pending.extend_from_slice(&buf[..count]);
+        Ok(count > 0)
+    }
+
+    fn take_line(&mut self) -> Option<String> {
+        let end = self.pending.iter().position(|byte| *byte == b'\n')?;
+        let line: Vec<u8> = self.pending.drain(..=end).collect();
+        let line = clean(&line);
+        self.trace(&format!("<< {line}"));
+        Some(line)
+    }
+
+    fn partial_line(&self) -> String {
+        clean(&self.pending)
+    }
+
+    fn starts_with_prompt(&self, line: &str) -> bool {
+        self.prompts.iter().any(|prompt| line.starts_with(prompt))
+    }
+
+    fn is_prompt(&self, line: &str) -> bool {
+        self.prompts.iter().any(|prompt| line.trim() == prompt)
+    }
+
+    fn now(&self) -> Duration {
+        (self.clock)()
+    }
+
+    fn trace(&self, text: &str) {
+        if self.verbose {
+            eprintln!("{text}");
+        }
+    }
+}
+
+/// Without line endings, and without the null bytes that appear when the power is switched on
+fn clean(line: &[u8]) -> String {
+    String::from_utf8_lossy(line)
+        .trim_start_matches(['\0', '\r'])
+        .trim_end_matches(['\r', '\n'])
+        .to_owned()
+}
+
+/// The last lines that aren't blank
+fn last_lines(lines: &[String]) -> Vec<&str> {
+    let mut lines: Vec<_> = lines
+        .iter()
+        .map(|line| line.trim_end())
+        .filter(|line| !line.is_empty())
+        .collect();
+    lines.split_off(lines.len().saturating_sub(SHOWN_LINES))
+}
+
+/// Ready to be added to a message
+fn format_lines(lines: &[&str]) -> String {
+    if lines.is_empty() {
+        return String::new();
+    }
+    format!("\nLast lines received:\n  {}", lines.join("\n  "))
+}
+
+/// Recognises prompts such as `130|root@Hi3798MV100:/ #`, also after the `^C` that a shell shows.
+fn has_shell_prompt(line: &str) -> bool {
+    let is_name = |c: char| c.is_ascii_alphanumeric() || "_.-".contains(c);
+    line.match_indices('@').any(|(at, _)| {
+        let before = line[..at].trim_end_matches(is_name);
+        let user = &line[before.len()..at];
+        let has_user = match before.chars().last() {
+            None | Some('|') => !user.is_empty(),
+            Some('^') => user.len() > 1 && user.starts_with('C'),
+            _ => false,
+        };
+        let after = &line[at + 1..];
+        let path = after.trim_start_matches(is_name);
+        let has_host = path.len() < after.len();
+        let Some(path) = path.strip_prefix(':') else {
+            return false;
+        };
+        let (path, rest) = path.split_once(' ').unwrap_or((path, ""));
+        let has_end = path.contains(['#', '$']) || rest.trim_start().starts_with(['#', '$']);
+        has_user && has_host && has_end
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::transport::fake::{Fake, Item, data, endless, silence};
+
+    const LIMIT: Duration = Duration::from_secs(60);
+    const PROMPT: &str = "fastboot# ";
+    const LOG: &str = include_str!("../tests/fixtures/hi3798mv100_boot.log");
+
+    fn console(fake: &Fake) -> Console {
+        console_with(fake, &[])
+    }
+
+    fn console_with(fake: &Fake, prompts: &[&str]) -> Console {
+        let prompts: Vec<_> = prompts.iter().map(|p| p.to_string()).collect();
+        Console::new(Box::new(fake.clone()), fake.clock(), &prompts, false)
+    }
+
+    /// Startup output up to the moment when Ctrl+C is accepted
+    fn startup() -> Item {
+        let end = LOG.find("Press Ctrl+C").unwrap();
+        let line_end = end + LOG[end..].find('\n').unwrap() + 1;
+        data(LOG[..line_end].replace('\n', "\r\n"))
+    }
+
+    fn seconds(count: u64) -> Duration {
+        Duration::from_secs(count)
+    }
+
+    #[test]
+    fn prompt_after_the_recorded_startup() {
+        let fake = Fake::new([silence(3000), startup(), data(PROMPT)]);
+        let mut console = console(&fake);
+        console.interrupt_startup(LIMIT).unwrap();
+        assert!(fake.now() < seconds(5));
+        let cpu = "CPU:           Hi3798Mv100 ".to_owned();
+        assert!(console.startup_log().contains(&cpu));
+    }
+
+    #[test]
+    fn prompt_variants() {
+        for (name, script) in [
+            ("split", vec![data("fast"), silence(100), data("boot# ")]),
+            ("nulls", vec![data("\0\0\0fastboot# ")]),
+            (
+                "null, then prompt",
+                vec![data("\0"), silence(500), data(PROMPT)],
+            ),
+            ("leftover input", vec![data("fastboot# \x03reset\r\n")]),
+            (
+                "unreadable bytes",
+                vec![data(b"\xff\xfe\x80\r\nfastboot# ")],
+            ),
+        ] {
+            let fake = Fake::new(script);
+            let result = console(&fake).interrupt_startup(LIMIT);
+            assert_eq!(result, Ok(()), "{name}");
+            assert!(fake.now() < seconds(2), "{name}");
+        }
+    }
+
+    #[test]
+    fn lookalikes_are_not_prompts() {
+        for text in [
+            "Starting fastboot# now\r\n",
+            "root@Hi3798MV100:/ # ",
+            "hisilicon # ",
+        ] {
+            let fake = Fake::new([data(text)]);
+            assert!(console(&fake).interrupt_startup(LIMIT).is_err(), "{text}");
+            assert!(fake.now() >= LIMIT, "{text}");
+        }
+    }
+
+    #[test]
+    fn waiting_ends_with_the_limit() {
+        for script in [vec![], vec![endless("noise\r\n")]] {
+            let fake = Fake::new(script);
+            assert!(console(&fake).interrupt_startup(seconds(7)).is_err());
+            assert!(fake.now() >= seconds(7) && fake.now() < seconds(9));
+        }
+    }
+
+    #[test]
+    fn ctrl_c_is_always_waiting() {
+        let fake = Fake::new([silence(1000), startup(), silence(333), data(PROMPT)]);
+        console(&fake).interrupt_startup(LIMIT).unwrap();
+        let mut last = Duration::ZERO;
+        for (time, bytes) in fake.sent() {
+            assert_eq!(bytes, b"\x03");
+            let gap = time - last;
+            assert!(gap <= Duration::from_millis(50), "{gap:?} at {time:?}");
+            assert!(
+                time == last || gap >= Duration::from_millis(30),
+                "{gap:?} floods"
+            );
+            last = time;
+        }
+        assert!(last > Duration::from_millis(1400));
+    }
+
+    #[test]
+    fn extra_prompts_do_not_reach_the_next_command() {
+        let fake = Fake::new([data(PROMPT)])
+            .on_ctrl_c("<INTERRUPT>\r\nfastboot# ")
+            .reply("printenv", [data("bootdelay=0\r\n"), data(PROMPT)]);
+        let mut console = console(&fake);
+        console.interrupt_startup(LIMIT).unwrap();
+        assert_eq!(console.printenv().unwrap(), ["bootdelay=0"]);
+    }
+
+    #[test]
+    fn draining_ends_after_3_seconds() {
+        let noise = (0..100).flat_map(|_| [data("noise\r\n"), silence(100)]);
+        let fake = Fake::new([data(PROMPT)].into_iter().chain(noise));
+        console(&fake).interrupt_startup(LIMIT).unwrap();
+        assert!(fake.now() >= seconds(3) && fake.now() < seconds(4));
+    }
+
+    #[test]
+    fn additional_prompts() {
+        for (prompts, prompt, ok) in [
+            (vec!["myboard>"], "myboard> ", true),
+            (vec!["a$", "myboard>"], "myboard> ", true),
+            (vec!["myboard>"], PROMPT, true),
+            (vec!["myboard>"], "other> ", false),
+        ] {
+            let fake = Fake::new([data(prompt)]);
+            let result = console_with(&fake, &prompts).interrupt_startup(LIMIT);
+            assert_eq!(result.is_ok(), ok, "{prompts:?} {prompt}");
+        }
+    }
+
+    #[test]
+    fn console_that_is_already_ready() {
+        let fake = Fake::default().on_ctrl_c("<INTERRUPT>\r\nfastboot# ");
+        console(&fake).expect_prompt(LIMIT).unwrap();
+        // U-Boot repeats its last command when it receives an empty line
+        assert!(fake.sent_bytes().iter().all(|byte| *byte == 0x03));
+
+        let fake = Fake::default();
+        assert!(console(&fake).expect_prompt(LIMIT).is_err());
+        assert!(fake.now() >= seconds(5) && fake.now() < seconds(6));
+
+        let fake = Fake::default();
+        assert!(console(&fake).expect_prompt(seconds(2)).is_err());
+        assert!(fake.now() < seconds(3), "a shorter limit is respected");
+    }
+
+    #[test]
+    fn reply_has_neither_echo_nor_prompt() {
+        for (name, items) in [
+            ("whole", vec![data("a=1\r\n\r\nb=2\r\nfastboot# ")]),
+            (
+                "split",
+                vec![
+                    data("a=1\r"),
+                    silence(700),
+                    data("\n\r\nb=2\r\nfast"),
+                    silence(700),
+                    data("boot# "),
+                ],
+            ),
+        ] {
+            let fake = Fake::default().reply("printenv", items);
+            let reply = console(&fake).printenv().unwrap();
+            assert_eq!(reply, ["a=1", "", "b=2"], "{name}");
+            assert_eq!(fake.sent_bytes(), b"printenv\n");
+            assert!(fake.now() < seconds(3));
+        }
+    }
+
+    #[test]
+    fn commands_in_a_row() {
+        let fake = Fake::default().reply("printenv", [data("a=1\r\nfastboot# ")]);
+        let mut console = console(&fake);
+        for _ in 0..3 {
+            assert_eq!(console.printenv().unwrap(), ["a=1"]);
+        }
+    }
+
+    #[test]
+    fn garbled_echo() {
+        for script in [vec![data("printnv\r\nfastboot# ")], vec![]] {
+            let fake = Fake::new(script);
+            let message = console(&fake).printenv().unwrap_err().to_string();
+            assert!(message.contains("printenv"), "{message}");
+            assert!(fake.now() < seconds(7));
+        }
+    }
+
+    #[test]
+    fn unknown_command() {
+        let answer = "Unknown command 'printenv' - try 'help'\r\nfastboot# ";
+        let fake = Fake::default().reply("printenv", [data(answer)]);
+        let message = console(&fake).printenv().unwrap_err().to_string();
+        assert!(message.contains("Unknown command 'printenv'"), "{message}");
+    }
+
+    #[test]
+    fn stuck_command_is_stopped() {
+        for items in [vec![], vec![data("last words\r\n"), endless("T ")]] {
+            let fake = Fake::default().reply("printenv", items.clone());
+            let message = console(&fake).printenv().unwrap_err().to_string();
+            assert!(message.contains("printenv"), "{message}");
+            assert_eq!(message.contains("last words"), !items.is_empty());
+            assert!(fake.now() >= LIMIT && fake.now() < seconds(63));
+            assert_eq!(fake.sent().last().unwrap().1, b"\x03");
+        }
+    }
+
+    fn failure(fake: &Fake) -> String {
+        let result = console(fake).interrupt_startup(LIMIT);
+        result.unwrap_err().to_string()
+    }
+
+    #[test]
+    fn nothing_received() {
+        for script in [vec![], vec![data("\0\0"), silence(100), data("\0")]] {
+            let message = failure(&Fake::new(script)).to_lowercase();
+            for expected in ["nothing received", "60 seconds", "power", "wiring", "baud"] {
+                assert!(message.contains(expected), "{message}");
+            }
+            assert!(!message.contains("--prompt"), "{message}");
+        }
+    }
+
+    #[test]
+    fn unknown_prompt_shows_the_last_lines() {
+        let lines: String = (1..=15).map(|i| format!("line {i}.\r\n\r\n")).collect();
+        let message = failure(&Fake::new([data(lines), data("myboard> ")]));
+        assert!(message.contains("--prompt"), "{message}");
+        assert!(message.contains("\n  myboard>\n"), "{message}");
+        assert!(message.contains("line 7."), "{message}");
+        assert!(!message.contains("line 6."), "10 lines at most: {message}");
+        assert!(!message.to_lowercase().contains("nothing received"));
+    }
+
+    #[test]
+    fn starting_kernel_ends_the_attempt_at_once() {
+        let log = LOG.replace('\n', "\r\n");
+        let fake = Fake::new([data(log), endless("[    1.0] kernel\r\n")]);
+        let message = failure(&fake);
+        assert!(message.contains("not interrupted"), "{message}");
+        assert!(message.contains("ower cycle"), "{message}");
+        assert!(fake.now() < seconds(2));
+    }
+
+    #[test]
+    fn running_operating_system_is_recognised() {
+        for text in [
+            "root@Hi3798MV100:/ # ",
+            "^C\r\n130|root@Hi3798MV100:/ # ",
+            "^C130|root@Hi3798MV100:/ # ",
+            "shell@box:/ $ ",
+            "user@box:~/work$ ",
+            "root@Hi3798MV100:/ # \r\nrtk_btusb: noise\r\n",
+        ] {
+            let message = failure(&Fake::new([data(text)]));
+            assert!(message.contains("Android or Linux"), "{text}: {message}");
+            assert!(message.contains("ower cycle"), "{message}");
+            assert!(!message.contains("--prompt"), "{message}");
+        }
+        for text in ["mail user@box: hello\r\n", "@:#\r\n", "a@b #\r\n"] {
+            let message = failure(&Fake::new([data(text)]));
+            assert!(!message.contains("Android or Linux"), "{text}: {message}");
+        }
+    }
+
+    #[test]
+    fn console_that_is_not_ready_has_advice() {
+        for (script, cause) in [
+            (vec![], "othing received"),
+            (vec![data("root@Hi3798MV100:/ # ")], "Android or Linux"),
+            (vec![data("other> ")], "--prompt"),
+        ] {
+            let fake = Fake::new(script);
+            let message = console(&fake).expect_prompt(LIMIT).unwrap_err().to_string();
+            assert!(message.contains(cause), "{message}");
+            assert!(message.contains("without --no-fetch"), "{message}");
+            assert!(fake.sent_bytes().iter().all(|byte| *byte == 0x03));
+        }
+    }
+}

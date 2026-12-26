@@ -1,0 +1,189 @@
+//! The command line.
+
+use std::ffi::OsString;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use clap::{Arg, ArgAction, ArgGroup, ArgMatches, Command, value_parser};
+
+use crate::actions::Action;
+use crate::config::{SETTINGS, Settings};
+use crate::device;
+use crate::transport::serial::SerialSpec;
+use crate::transport::telnet::parse_endpoint;
+
+#[derive(Debug, Clone)]
+pub enum Endpoint {
+    Serial(SerialSpec),
+    Telnet(String, u16),
+}
+
+#[derive(Debug)]
+pub struct Cli {
+    pub endpoint: Endpoint,
+    pub no_fetch: bool,
+    pub reset_cmd: Option<String>,
+    pub prompts: Vec<String>,
+    pub console_timeout: Duration,
+    pub config: Option<PathBuf>,
+    /// Settings given on the command line, by their key
+    pub settings: Vec<(&'static str, String)>,
+    pub verbose: bool,
+    pub action: Action,
+}
+
+fn parse_prompt(text: &str) -> Result<String, String> {
+    match text.trim() {
+        "" => Err("must not be empty".into()),
+        prompt => Ok(prompt.to_owned()),
+    }
+}
+
+fn parse_timeout(text: &str) -> Result<Duration, String> {
+    text.parse()
+        .ok()
+        .filter(|seconds| *seconds > 0.0) // also refuses NaN
+        .and_then(|seconds| Duration::try_from_secs_f64(seconds).ok())
+        .ok_or_else(|| "must be a number of seconds above 0".into())
+}
+
+fn command() -> Command {
+    let command = Command::new("hiburn-android-box")
+        .about("Deploys firmware to Hi3798MV100 set-top boxes through the U-Boot console")
+        .infer_long_args(true)
+        .subcommand_required(true)
+        .disable_help_subcommand(true)
+        .subcommand_value_name("ACTION")
+        .subcommand_help_heading("Actions")
+        .arg(
+            Arg::new("serial")
+                .long("serial")
+                .value_name("PORT[:BAUD[:DPS]]")
+                .value_parser(SerialSpec::parse)
+                .help("Serial port, by default with 115200 baud and 8N1"),
+        )
+        .arg(
+            Arg::new("telnet")
+                .long("serial-over-telnet")
+                .value_name("[HOST:]PORT")
+                .value_parser(parse_endpoint)
+                .help("Serial port shared over the network, by default on localhost"),
+        )
+        .group(
+            ArgGroup::new("connection")
+                .args(["serial", "telnet"])
+                .required(true),
+        )
+        .arg(
+            Arg::new("no-fetch")
+                .short('n')
+                .long("no-fetch")
+                .action(ArgAction::SetTrue)
+                .help(
+                    "The box is already at its U-Boot prompt, don't power cycle it. \
+                     Without a startup log the chip can't be checked",
+                ),
+        )
+        .arg(
+            Arg::new("reset-cmd")
+                .long("reset-cmd")
+                .value_name("CMD")
+                .help("Shell command that power cycles the box, instead of asking you to do it"),
+        )
+        .arg(
+            Arg::new("prompt")
+                .long("prompt")
+                .value_name("TEXT")
+                .action(ArgAction::Append)
+                .value_parser(parse_prompt)
+                .help("Extra U-Boot prompt to recognise, may be repeated"),
+        )
+        .arg(
+            Arg::new("console-timeout")
+                .long("console-timeout")
+                .value_name("SECONDS")
+                .default_value("60")
+                .value_parser(parse_timeout)
+                .help("Time limit for reaching the U-Boot prompt"),
+        )
+        .arg(
+            Arg::new("device")
+                .long("device")
+                .value_name("NAME")
+                .default_value(device::NAME)
+                .value_parser([device::NAME])
+                .hide_possible_values(true)
+                .help("Target device, only this one is supported"),
+        )
+        .arg(
+            Arg::new("config")
+                .short('C')
+                .long("config")
+                .value_name("PATH")
+                .value_parser(value_parser!(PathBuf))
+                .help("Settings file (JSON)"),
+        )
+        .arg(
+            Arg::new("verbose")
+                .short('v')
+                .long("verbose")
+                .action(ArgAction::SetTrue)
+                .help("Show the data exchanged with the box"),
+        )
+        .subcommand(Command::new("printenv").about("Print U-Boot's variables"));
+
+    SETTINGS.iter().fold(command, |command, setting| {
+        command.arg(
+            Arg::new(setting.key)
+                .long(setting.option)
+                .value_name("V")
+                .value_parser(|text: &str| check_setting(setting.key, text))
+                // Not a default for clap, because a value from the settings file goes before it
+                .help(format!("{} [default: {}]", setting.help, setting.default)),
+        )
+    })
+}
+
+fn check_setting(key: &str, text: &str) -> Result<String, String> {
+    Settings::default().set(key, text).map(|()| text.to_owned())
+}
+
+/// Ends the program with status 2 if the usage is wrong.
+pub fn parse(args: impl IntoIterator<Item = OsString>) -> Cli {
+    let mut matches = command().get_matches_from(args);
+    let endpoint = match matches.remove_one("serial") {
+        Some(spec) => Endpoint::Serial(spec),
+        None => {
+            let (host, port) = matches.remove_one("telnet").expect("one is required");
+            Endpoint::Telnet(host, port)
+        }
+    };
+    let settings = SETTINGS
+        .iter()
+        .filter_map(|setting| Some((setting.key, matches.remove_one(setting.key)?)))
+        .collect();
+    let (name, options) = matches.remove_subcommand().expect("required");
+    Cli {
+        endpoint,
+        no_fetch: matches.get_flag("no-fetch"),
+        reset_cmd: matches.remove_one("reset-cmd"),
+        prompts: matches
+            .remove_many("prompt")
+            .map(Iterator::collect)
+            .unwrap_or_default(),
+        console_timeout: matches
+            .remove_one("console-timeout")
+            .expect("has a default"),
+        config: matches.remove_one("config"),
+        settings,
+        verbose: matches.get_flag("verbose"),
+        action: parse_action(&name, options),
+    }
+}
+
+fn parse_action(name: &str, _options: ArgMatches) -> Action {
+    match name {
+        "printenv" => Action::Printenv,
+        _ => unreachable!("clap accepts only declared actions"),
+    }
+}

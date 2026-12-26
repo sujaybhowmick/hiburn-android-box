@@ -1,1 +1,125 @@
-# hiburn-android-box
+# HiBurn Android Box
+
+A command-line tool that talks to HiSilicon **Hi3798MV100** set-top boxes through the U-Boot console on their
+serial port. It is a Rust rewrite of the Python version of HiBurn, part of the OpenHisiIpCam project.
+
+Supported: boxes with 1 GB of RAM, eMMC and the vendor's *Fastboot 3.3.0* (a U-Boot variant, not Android's
+fastboot). IP cameras are not supported.
+
+> **Status:** `printenv` works against a simulated box. It has not been confirmed on a real box yet.
+> Network transfers and booting are planned.
+
+Nothing this tool does is saved on the box: a power cycle brings the original system back.
+
+## Build
+
+You need Linux and Rust 1.101 or newer.
+
+```console
+cargo build --release
+target/release/hiburn-android-box --help
+```
+
+To use a serial port without `sudo`, join the group that owns it, then log out and back in:
+
+```console
+sudo usermod -aG dialout $USER
+```
+
+## Use
+
+```console
+hiburn-android-box --serial /dev/ttyUSB0 printenv
+```
+
+The program asks you to switch the box off and on, stops its startup and runs the action. Close other serial
+programs first.
+
+### With make
+
+`make` lists the targets. Each action has one, which also builds the program first:
+
+```console
+make printenv
+make printenv SERIAL=/dev/ttyUSB1:115200 ARGS="--verbose"
+make printenv NO_FETCH=1
+```
+
+| Variable | Default | Same as |
+|----------|---------|---------|
+| `SERIAL` | `/dev/ttyUSB0:115200` | `--serial` |
+| `TELNET` | none | `--serial-over-telnet`, used instead of `SERIAL` |
+| `RESET_CMD` | none | `--reset-cmd` |
+| `NO_FETCH` | none | `--no-fetch`, when set to `1` |
+| `ARGS` | none | Any other options that go before the action |
+
+If an action fails, `make` ends with status 2, whatever the program's own status was.
+
+### Actions
+
+| Action | What it does |
+|--------|--------------|
+| `printenv` | Prints U-Boot's variables. They include the box's MAC address, so take care when sharing them |
+
+### Options
+
+They go before the action. Exactly one of the first two is required.
+
+| Option | Default | Meaning |
+|--------|---------|---------|
+| `--serial PORT[:BAUD[:DPS]]` | 115200 baud, `8N1` | Serial port. DPS is data bits, parity and stop bits |
+| `--serial-over-telnet [HOST:]PORT` | host `localhost` | Serial port shared over the network |
+| `--no-fetch`, `-n` | off | The box is already at its U-Boot prompt, so don't power cycle it |
+| `--reset-cmd CMD` | none | Shell command that power cycles the box, instead of asking you |
+| `--prompt TEXT` | none | Extra U-Boot prompt to recognise, may be repeated |
+| `--console-timeout SECONDS` | `60` | Time limit for reaching the prompt |
+| `--device NAME` | `hi3798mv100` | Target device, only this one is supported |
+| `--config PATH`, `-C` | none | Settings file |
+| `--verbose`, `-v` | off | Show the data exchanged with the box |
+| `--help`, `-h` | | Show help |
+
+Results go to stdout, everything else to stderr. The exit status is 0 for success, 1 for a failure and 2 for
+wrong usage.
+
+### Settings
+
+They can be given as options, or in a JSON file with `--config`. Options win over the file. `printenv` needs none
+of them.
+
+| Option | Key in the file | Default |
+|--------|-----------------|---------|
+| `--net-device_ip` | `net.device_ip` | `192.168.10.101` |
+| `--net-host_ip_mask` | `net.host_ip_mask` | `192.168.10.2/24` |
+| `--mem-start_addr` | `mem.start_addr` | `0x00000000` |
+| `--mem-alignment` | `mem.alignment` | `64K` |
+| `--mem-linux_size` | `mem.linux_size` | `512M` |
+| `--mem-uboot_size` | `mem.uboot_size` | `512K` (accepted for compatibility, not used) |
+| `--linux_console` | `linux_console` | `ttyAMA0,115200` |
+
+```json
+{"net": {"device_ip": "192.168.10.101"}, "mem": {"linux_size": "512M"}}
+```
+
+## If the prompt isn't reached
+
+The program gives up after `--console-timeout` seconds and says what it saw:
+
+| Message | What to do |
+|---------|------------|
+| Nothing received | Check the box's power, the wiring (the adapter's RX goes to the box's TX), the port and the baud rate |
+| No known U-Boot prompt appeared | If the last line shown is your box's prompt, pass it with `--prompt`. Unreadable text means a wrong baud rate |
+| Startup was not interrupted | Power cycle the box and retry. If it always happens, the box may have interruption disabled |
+| The box is running Android or Linux | Don't use `--no-fetch`; switch the box off and on when asked |
+
+Add `--verbose` to see everything that the box sends.
+
+## Develop
+
+```console
+make check
+```
+
+This runs the same formatting check, lints and tests as CI.
+
+The tests need no box, no root and no network. Rules for changes are in
+[the constitution](.specify/memory/constitution.md), and plans are in [specs](specs).
