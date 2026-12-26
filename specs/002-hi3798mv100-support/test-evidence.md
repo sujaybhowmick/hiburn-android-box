@@ -1,0 +1,131 @@
+# Test-First Evidence (Constitution IV)
+
+Output from before each implementation. Functions existed as empty stubs, so failures show missing behaviour.
+
+## Setup (T001, T003)
+
+```text
+test ci_runs_every_check_for_main ... FAILED    (ci.yml: No such file or directory)
+test ci_uses_the_declared_rust_version ... FAILED    (ci.yml: No such file or directory)
+test ci_runs_every_check_for_main ... ok
+test ci_uses_the_declared_rust_version ... ok
+test pseudo_terminals_are_for_tests_only ... FAILED
+test runtime_dependencies_are_the_justified_ones ... FAILED
+assertion failed: has_unix("dev-dependencies")
+assertion `left == right` failed
+  left: []
+test result: FAILED. 2 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+error: test failed, to rerun pass `--test project`
+```
+
+## Foundational (T006-T010)
+
+```text
+test config::tests::command_line_wins_over_file_and_file_over_defaults ... FAILED
+test config::tests::netmask_limits ... FAILED
+test config::tests::defaults_suit_the_box ... FAILED
+test config::tests::wrong_sizes ... FAILED
+test transport::serial::tests::bytes_pass_unchanged ... FAILED
+test config::tests::sizes ... FAILED
+test transport::serial::tests::specs ... FAILED
+test transport::serial::tests::errors_name_the_port_and_the_remedy ... FAILED
+test config::tests::wrong_files_are_errors ... FAILED
+test transport::serial::tests::silence_ends_with_the_timeout ... FAILED
+test transport::telnet::tests::closed_connection_is_an_error ... FAILED
+test transport::telnet::tests::data_byte_ff_split_between_reads ... FAILED
+test transport::telnet::tests::data_byte_ff_is_doubled_on_the_wire ... FAILED
+test transport::telnet::tests::endpoints ... FAILED
+test transport::telnet::tests::nobody_listens ... FAILED
+test transport::telnet::tests::discarding_input ... FAILED
+test transport::telnet::tests::options_are_refused_and_removed ... FAILED
+test transport::telnet::tests::silence_ends_with_the_timeout ... FAILED
+test transport::serial::tests::discarding_input ... FAILED
+test result: FAILED. 0 passed; 19 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+test settings_file_is_checked_before_connecting ... FAILED
+test failures_have_status_1_and_go_to_stderr ... FAILED
+test help_shows_options_with_defaults ... FAILED
+test wrong_usage_has_status_2 ... FAILED
+test result: FAILED. 0 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test ci_runs_every_check_for_main ... ok
+test ci_uses_the_declared_rust_version ... ok
+test fixtures_do_not_identify_a_box ... FAILED
+test pseudo_terminals_are_for_tests_only ... ok
+test runtime_dependencies_are_the_justified_ones ... ok
+test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+      1 tests/fixtures/hi3798mv100_boot.log: No such file or directory (os error 2)
+      3   left: Some(0)
+     19 not yet implemented
+      2  right: Some(1)
+      1  right: Some(2)
+      1 "--serial " is missing:
+```
+
+## Story 1 (T017-T020)
+
+```text
+test console::tests::commands_in_a_row ... FAILED
+test console::tests::additional_prompts ... FAILED
+test console::tests::console_that_is_already_ready ... FAILED
+test console::tests::garbled_echo ... FAILED
+test console::tests::ctrl_c_is_always_waiting ... FAILED
+test console::tests::draining_ends_after_3_seconds ... FAILED
+test console::tests::extra_prompts_do_not_reach_the_next_command ... FAILED
+test console::tests::stuck_command_is_stopped ... FAILED
+test console::tests::prompt_after_the_recorded_startup ... FAILED
+test console::tests::lookalikes_are_not_prompts ... FAILED
+test console::tests::reply_has_neither_echo_nor_prompt ... FAILED
+test console::tests::unknown_command ... FAILED
+test console::tests::waiting_ends_with_the_limit ... FAILED
+test tests::only_input_from_before_the_power_cycle_is_dropped ... FAILED
+test console::tests::prompt_variants ... FAILED
+test result: FAILED. 19 passed; 15 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+test printenv_after_the_user_switches_the_power ... FAILED
+test printenv_after_reset_command ... FAILED
+test printenv_with_an_extra_prompt ... FAILED
+test printenv_without_power_cycle ... FAILED
+test power_cycle_problems ... FAILED
+test result: FAILED. 4 passed; 5 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+test readme_covers_every_option_and_action ... FAILED
+test result: FAILED. 5 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+      3 assertion `left == right` failed: Error: This action isn't available yet.
+      1 Error: This action isn't available yet.
+     15 not yet implemented
+      1 This action isn't available yet.
+```
+
+## Story 2 (T027, T028)
+
+```text
+test console::tests::console_that_is_not_ready_has_advice ... FAILED
+test console::tests::nothing_received ... FAILED
+test console::tests::running_operating_system_is_recognised ... FAILED
+test console::tests::unknown_prompt_shows_the_last_lines ... FAILED
+test console::tests::starting_kernel_ends_the_attempt_at_once ... FAILED
+test result: FAILED. 34 passed; 5 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+test running_android_is_explained ... FAILED
+test unknown_prompt_is_explained ... FAILED
+test started_system_is_explained ... FAILED
+test silent_box_is_explained ... FAILED
+test result: FAILED. 9 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.05s
+
+      1 root@Hi3798MV100:/ # : The U-Boot prompt did not appear in 60 seconds.
+      4 The U-Boot prompt did not appear in 1 seconds.
+      1 The U-Boot prompt did not appear in 5 seconds.
+      1 the u-boot prompt did not appear in 60 seconds.
+      2 The U-Boot prompt did not appear in 60 seconds.
+```
+
+## Makefile (T059)
+
+```text
+test make_passes_other_options ... FAILED
+test make_uses_the_serial_port_and_reports_failures ... FAILED
+test make_runs_printenv ... FAILED
+test make_has_a_target_for_every_action ... FAILED
+test result: FAILED. 13 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.08s
+
+      2 assertion `left == right` failed: make: *** No rule to make target 'printenv'.  Stop.
+      1 assertion `left == right` failed: make: *** No targets specified and no makefile found.  Stop.
+```

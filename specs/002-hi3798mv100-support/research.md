@@ -1,0 +1,159 @@
+# Research: Hi3798MV100 Set-Top Box Support
+
+**Date**: 2026-12-27 | **Spec**: [spec.md](./spec.md)
+
+## Evidence
+
+- **BOX**: results from the real box, recorded in the Python project's `specs/002-hi3798mv100-support/research.md`.
+- **PY**: the Python source, which produced those results.
+- **SDK**: public HiSTBLinux V100R005C00SPC041B020 bootloader source,
+  [glinuz/hi3798mv100](https://github.com/glinuz/hi3798mv100), under `source/boot/fastboot`. The box runs
+  a different (Android) SDK build, so this is strong evidence, not proof.
+- **PROBE**: a throwaway Rust 1.101 project that built the chosen crates and tried them.
+
+## R1. Structure: synchronous, one thread plus one
+
+- **Decision**: Blocking code. The main thread reads the console; a second thread serves TFTP during a
+  transfer (`std::thread::scope`).
+- **Rationale**: Only two things ever happen at once.
+- **Alternatives considered**: Tokio. Rejected: many more dependencies, no benefit here.
+
+## R2. Serial port: `serial2`
+
+- **Decision**: `serial2`, with its `unix` feature for tests only.
+- **Rationale**: The standard library cannot configure a serial port. PROBE: a 40 ms read timeout works,
+  bytes `00`, `03` and `FF` pass unchanged, and the test feature provides a pseudo-terminal pair. It
+  brings in only `libc` and `cfg-if`.
+- **Alternatives considered**: `serialport`: larger, MPL licence, port listing that is not needed.
+  Calling `libc` directly: unsafe code for no gain.
+- **Limit**: 1 or 2 stop bits. Python's syntax also allows 1.5; that is refused with a message.
+
+## R3. Serial over the network
+
+- **Decision**: `TcpStream` plus a small telnet layer: `FF` is doubled when sent and undoubled when
+  received, and requests to change telnet options are refused.
+- **Rationale**: PY uses `telnetlib`, so a raw TCP connection would break servers that negotiate. YMODEM
+  sends `FF` bytes, which must survive.
+- **Alternatives considered**: A telnet crate. Rejected: another dependency for a few dozen lines.
+
+## R4. Reaching the console
+
+- **Decision**: Keep PY's method. Send Ctrl+C after every read with a 40 ms timeout; join partial reads;
+  drop leading null bytes; match prompts only at the start of a line; then read until it is quiet for
+  300 ms, for at most 3 seconds.
+- **Rationale**: BOX: works with `bootdelay=0`, where a Ctrl+C must already be waiting.
+- **Built-in prompts**: `fastboot#` only. PY's others belong to cameras; `--prompt` covers other boards.
+- **Change from PY**: Old input is dropped *before* the reset command or right after the user presses
+  Enter, not after. PY drops it after `--reset-cmd` ends, which can lose the line naming the chip
+  (FR-010). The time limit still starts when the command ends.
+- **`--no-fetch`**: Ctrl+C, then at most 5 seconds. A newline is unsafe, because U-Boot repeats its last
+  command on an empty line.
+
+## R5. TFTP: a small server of our own
+
+- **Decision**: Write it on `UdpSocket`. It serves named files from memory, only to the device's
+  address, and receives a download into memory up to the expected size.
+- **Rationale**: HiBurn has to know that the port is open before it sends a command, name the cause if it
+  is not, and stop at once afterwards. It usually runs as root, so serving a folder is best avoided.
+- **Alternatives considered**: `tftpd`: serves a folder and notices a stop request only once a second.
+  `async-tftp`: needs an async runtime.
+- **Facts from SDK `net/tftp.c`** that the server must respect:
+  - The box asks for `blksize` 1468 and `timeout` 5. Answer `blksize` and ignore the rest.
+  - The name is limited to 128 characters, so use short fixed names, not paths.
+  - Block numbers wrap from 65535 to 0. The box treats block 0 the same way.
+  - A file that fills its last block needs an extra empty block, in both directions.
+  - Resend only after a timeout, never because a duplicate arrived. The box answers every duplicate
+    acknowledgement by sending again.
+  - After an error reply the box starts again forever, and after about 165 seconds without an answer it
+    **reboots**. HiBurn's 60-second limit ends the attempt first.
+- **Success**: upload: `Bytes transferred = N` with N equal to the file size (BOX). Download: the server
+  holds exactly `--size` bytes. The file is written beside its destination and renamed when complete.
+
+## R6. YMODEM: our own sender, corrected
+
+- **Decision**: Write it against the transport trait: 1024-byte blocks, CRC-16, or a checksum if the
+  receiver asks for one.
+- **Rationale**: The one YMODEM crate found is at version 0.1.1, and this bootloader has quirks. PY's
+  sender was never tried on this box and has these problems against SDK `common/xyzModem.c`:
+  - It can wait forever for the start signal or for the end to be acknowledged (breaks FR-017).
+  - It never sends the closing empty header, so the box has to time out.
+- **Facts the sender must respect**:
+  - While data flows, the box asks for a repeat with `C`, not only with `NAK`.
+  - Other receivers send `C` right after accepting the header, so ignore one there, for 50 ms.
+  - The end is acknowledged twice. Then the closing header is expected.
+  - The box waits up to 2 seconds for each byte, so wait 5 seconds before repeating a block.
+  - The length in the header trims the padding, so nothing is written past the end of the file.
+  - Three `CAN` bytes cancel. Ctrl+C does not.
+- **Success**: `## Total Size = ... = N Bytes` with N equal to the file size.
+- **Duration**: at 115200 baud, about 11 KB per second, so 10 MB takes about 15 minutes. Show progress.
+
+## R7. Command line and settings
+
+- **Decision**: `clap` without its default features and without derive macros, and `serde_json` for the
+  settings file. One table lists each setting's name, default, parser and help text. It produces the
+  command-line options, the help and the accepted file keys.
+- **Rationale**: Principle II asks for a single description. PROBE: names such as `--net-device_ip` work,
+  and `infer_long_args` accepts shortened options as Python's parser does (SC-005). The settings file is
+  JSON in PY, so existing files keep working.
+- **Alternatives considered**: `lexopt` or `pico-args`: help text would be written by hand and could go
+  stale. A home-made JSON reader: more code than the rest of the settings.
+- **Precedence**: defaults, then file, then command line. An unknown key in the file is an error.
+
+## R8. Memory layout
+
+- **Decision**: Same values as PY; see [data-model.md](./data-model.md).
+- **Rationale**: BOX: `getinfo ddrfree` gave `0x01000000`, and uploads worked. The top 32 MB is left alone
+  because the bootloader allocates downwards from there (`0x3ED48000` in the startup log).
+
+## R9. Booting
+
+- **Decision**: As PY, but without camera flash settings, and with host name `hi3798mv100` instead of
+  `camera1`. If the prompt returns after `bootm`, report failure.
+- **Rationale**: PY reports success even when the kernel was refused, which contradicts FR-016's intent.
+- **Limit**: The load address inside the kernel image is not checked, as in PY. A wrong one gives a failed
+  boot, which a power cycle undoes. The box's own kernel uses `0x02000000`.
+- **Open**: The kernel was only started on the box with a USB root filesystem so far. H5 settles the rest.
+
+## R10. Making eMMC writes impossible
+
+- **Decision**: The client offers only `printenv`, `setenv`, `ping`, `tftp`, `loady` and `bootm`, with no
+  public way to send free text. Values containing control characters or non-ASCII text are refused, and
+  `;` is escaped as in PY. A test runs every action and checks each command sent against that list.
+- **Rationale**: FR-012. A line break inside a host name would otherwise start a second command.
+
+## R11. Tests without hardware
+
+- **Decision**: Three levels.
+  1. Unit tests with a scripted transport and a fake clock, so 60-second limits take no real time.
+  2. The real binary against a simulated box on localhost, through `--serial-over-telnet`.
+  3. Library runs with TFTP on a free port, as port 69 needs root.
+- **Fixture**: Reuse PY's `hi3798mv100_boot.log`. Its MAC address is already replaced by zeros.
+
+## R12. CI
+
+- **Decision**: GitHub Actions on pull requests and pushes to `main`: `cargo fmt --check`,
+  `cargo clippy --all-targets --locked -- -D warnings`, `cargo test --locked`, on Rust 1.101.
+- **Rationale**: The constitution requires CI, and testing on the declared version proves the claim.
+
+## R13. Differences from the Python version (FR-014)
+
+To be listed in the README:
+
+| Topic | Python | Here |
+|-------|--------|------|
+| Default device | camera | `hi3798mv100`, the only one |
+| Built-in prompts | cameras and this box | this box |
+| Actions | also `upload_y`, eMMC actions, `boot --root`, `boot --env` | not included |
+| No action given | connects, then does nothing | usage error |
+| Sizes such as `0x1b` | the final `b` is read as "bytes", giving 1 | 27 |
+| Kernel refused by `bootm` | exits with success | exits with failure |
+| Default host name for Linux | `camera1` | `hi3798mv100` |
+| Empty files | sent | refused, as the box cannot confirm them |
+
+## Still to confirm on the box
+
+| Item | Settled by | If it differs |
+|------|------------|---------------|
+| Interruption works in 10 of 10 power cycles | H1 | Stories 3 and 4 wait; Story 2 can still be finished |
+| YMODEM works with the box's own bootloader build | H5 | Adjust R6; TFTP is unaffected |
+| Kernel boots with an uploaded root filesystem | H5 | Story 4 stays unconfirmed |
