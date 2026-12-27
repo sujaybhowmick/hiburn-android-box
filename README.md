@@ -8,7 +8,7 @@ fastboot). IP cameras are not supported.
 
 > **Status:** `printenv` works against a simulated box. On a real box it passed 10 of 10 power cycles.
 > `ping` works there too, and 5 of 5 transfers of 10 MB to its memory and back were identical. `boot` has
-> started a small rescue system there over the network and over the serial line, with `--upload-addr 0x08000000`.
+> started a small rescue system there over the network and over the serial line.
 > [Testing on a real box](docs/testing-on-a-real-box.md) explains how to check it.
 
 Nothing this tool does is saved on the box: a power cycle brings the original system back.

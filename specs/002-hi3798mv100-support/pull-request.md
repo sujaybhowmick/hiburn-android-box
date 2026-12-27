@@ -35,8 +35,8 @@ Device: Hi3798MV100, 1 GB RAM, 8 GB eMMC, Fastboot 3.3.0. Details are in [resear
 | Receive wire disconnected, and `--no-fetch` with Linux running | Explained as expected |
 | `ping` | Passed |
 | 10 MB to the box and back | 5 of 5 identical |
-| `boot` over the network | Passed once |
-| `boot --ymodem` | Passed once |
+| `boot` over the network, at the default address and at `0x08000000` | Passed once each |
+| `boot --ymodem`, at `0x08000000` | Passed once |
 | Installed system afterwards | Starts up to its login prompt |
 
 The first attempts showed that the box can lose a typed character. Commands are now compared with their echo before Enter
@@ -44,7 +44,6 @@ is sent, and typed again if needed.
 
 ## Not covered
 
-- `boot` was tried with `--upload-addr 0x08000000` only. The default address is untested on the box.
 - `boot` was tried with one kernel (4.4.35) and a small BusyBox system. That kernel ignores the `--bootargs-ip` options.
 - The box had Debian installed in place of Android, so "the original system still starts" was checked with Debian.
 - Other Hi3798 variants and other Fastboot versions.

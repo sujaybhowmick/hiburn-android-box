@@ -126,9 +126,9 @@
   output is shown until it pauses for 5 seconds, for 60 seconds at most.
 - **Size**: Linux copies the root filesystem while it starts, so the image has to be much smaller than the box's
   memory. The 512 MB image that is installed on the eMMC can't be used this way.
-- **`vmalloc=500M`** in the box's `bootargs_1G`, if the bootloader adds it, probably leaves only about 508 MB directly
-  usable by the kernel, and the default places the root filesystem just below 512 MB. Not confirmed on the box.
-  `--upload-addr 0x08000000` avoids the question.
+- **`vmalloc=500M`** in the box's `bootargs_1G` is added to the arguments by the bootloader, which ignores the `mem=`
+  there if `bootargs` has one. The kernel could still use all 512 MB directly (`lowmem: 512 MB`), so the default place just
+  below 512 MB works.
 - **`ip=`** only has an effect if the kernel has IP autoconfiguration (`CONFIG_IP_PNP`). The box's 4.4.35 kernel contains
   none of its messages, and kept its built-in host name on the box, so it ignores the argument.
 - A cpio archive with `/init` works as the root filesystem too. The kernel then runs `/init` and ignores
@@ -207,7 +207,10 @@ identical, with the server answering from port 69 itself.
 
 **2026-12-27, H5, first half: passed** once, as reported by the user. The box's own 4.4.35 kernel (10.7 MB) started with
 a 1.4 MB BusyBox cpio archive as its root filesystem, reached its shell, and `boot` ended normally. The suggested command
-used the network and `--upload-addr 0x08000000`. The default address is still untested.
+used the network and `--upload-addr 0x08000000`.
+
+**2026-12-27, H5 at the default address: passed** once, over the network. The kernel went to `0x1f460000` and the archive
+to `0x1fea0000`. The kernel unpacked the archive from there and reached the shell.
 
 **2026-12-27, H5, second half: passed** once, as reported by the user. `boot --ymodem` sent the same kernel (10740379
 bytes) and archive (1384960 bytes) over the serial line at 115200 baud, and the system reached its shell. So R6 fits the
