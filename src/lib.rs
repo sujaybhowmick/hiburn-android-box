@@ -6,6 +6,7 @@ pub mod config;
 pub mod console;
 pub mod device;
 pub mod error;
+pub mod tftp;
 pub mod transport;
 
 use std::process::Command;
@@ -20,7 +21,13 @@ use transport::serial::Serial;
 use transport::telnet::Telnet;
 
 pub fn run(cli: &Cli) -> Result<()> {
+    run_with_tftp_port(cli, tftp::PORT)
+}
+
+/// For tests, which can't use the port that U-Boot expects.
+pub fn run_with_tftp_port(cli: &Cli, tftp_port: u16) -> Result<()> {
     let settings = Settings::load(cli.config.as_deref(), &cli.settings)?;
+    let job = actions::prepare(&cli.action, &settings, tftp_port)?;
     let transport = connect(&cli.endpoint)?;
     let start = Instant::now();
     let clock = Box::new(move || start.elapsed());
@@ -40,7 +47,7 @@ pub fn run(cli: &Cli) -> Result<()> {
         }
         console.interrupt_startup(cli.console_timeout)?;
     }
-    actions::run(&cli.action, &settings, &mut console)
+    actions::run(job, &settings, &mut console)
 }
 
 fn connect(endpoint: &Endpoint) -> Result<Box<dyn Transport>> {

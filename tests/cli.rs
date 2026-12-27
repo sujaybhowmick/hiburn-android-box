@@ -314,6 +314,70 @@ fn make_runs_ping() {
     assert_eq!(stdout(&output), "Network is fine\n");
 }
 
+/// Runs an action that has to be refused before the connection is opened, and returns the error.
+fn refusal(action: &[&str]) -> String {
+    let output = hiburn(&[&["--serial", "/nonexistent/tty"], action].concat());
+    let message = stderr(&output);
+    assert_eq!(output.status.code(), Some(1), "{message}");
+    assert!(!message.contains("/nonexistent/tty"), "{message}");
+    assert_eq!(stdout(&output), "");
+    message
+}
+
+#[test]
+fn unsafe_transfers_are_refused_before_connecting() {
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml");
+    let dir = env!("CARGO_MANIFEST_DIR");
+    let upload = |src, addr| refusal(&["upload", "--src", src, "--addr", addr]);
+    let message = upload(file, "0x00C00000");
+    assert!(message.contains("Cargo.toml") && message.contains("0x01000000"));
+    assert!(upload(file, "0x02000001").contains("multiple of 64"));
+    assert!(upload("/nonexistent/a.img", "32M").contains("/nonexistent/a.img"));
+    assert!(upload(dir, "32M").contains("not a file"));
+    assert!(upload("/dev/zero", "32M").contains("not a file"));
+
+    let download =
+        |dst, addr, size| refusal(&["download", "--dst", dst, "--addr", addr, "--size", size]);
+    assert!(download("a.out", "32M", "0").contains("size"));
+    assert!(download("a.out", "32M", "4G").contains("size"));
+    assert!(download("/nonexistent/a.out", "32M", "1").contains("/nonexistent"));
+    assert!(download(dir, "32M", "1").contains("not a file"));
+    assert!(download("/dev/null", "32M", "1").contains("not a file"));
+}
+
+#[test]
+fn serial_flash_is_refused() {
+    for args in [vec![], vec!["--size", "8M", "x"], vec!["-n"]] {
+        let message = refusal(&[&["download_sf"], &args[..]].concat());
+        assert!(message.contains("no serial flash"), "{message}");
+        assert!(message.contains("eMMC"), "{message}");
+    }
+}
+
+#[test]
+fn make_passes_the_options_of_transfers() {
+    let serial = "SERIAL=/nonexistent/tty";
+    let output = make(&["upload", serial, "SRC=/nonexistent/it's a.img", "ADDR=32M"]);
+    assert!(stderr(&output).contains("/nonexistent/it's a.img"));
+    let output = make(&[
+        "download",
+        serial,
+        "DST=/nonexistent/a b",
+        "ADDR=32M",
+        "SIZE=1K",
+    ]);
+    assert!(
+        stderr(&output).contains("/nonexistent"),
+        "{}",
+        stderr(&output)
+    );
+    // Without them, the program names what is missing
+    for (target, option) in [("upload", "--src"), ("download", "--size")] {
+        let output = make(&[target, serial]);
+        assert!(stderr(&output).contains(option), "{}", stderr(&output));
+    }
+}
+
 /// Runs `printenv` with a limit of one second and returns the error.
 fn console_failure(device: &SimBox, args: &[&str]) -> String {
     let start = Instant::now();

@@ -66,6 +66,14 @@
     acknowledgement by sending again.
   - After an error reply the box starts again forever, and after about 165 seconds without an answer it
     **reboots**. HiBurn's 60-second limit ends the attempt first.
+- **Found while implementing, also in SDK sources**:
+  - Never repeat the reply to the options. In a download, a second one makes the box send acknowledgements instead
+    of data. If the first one is lost, the box asks again after 5 seconds.
+  - `tftp ADDR NAME 0` **writes** to memory: `cmd_net.c` takes a size of 0 as "no size". Numbers are cut to 32
+    bits, so `0x100000000` does the same. Such downloads are refused.
+  - `Retry count exceeded` also ends the attempt at once, as `TFTP error` does.
+- **One port**: the server answers from port 69 itself, not from a new port as RFC 1350 describes. The box takes the
+  port from the first reply. `curl`, an independent client, transferred 5 MB both ways.
 - **Success**: upload: `Bytes transferred = N` with N equal to the file size (BOX). Download: the server
   holds exactly `--size` bytes. The file is written beside its destination and renamed when complete.
 
@@ -176,7 +184,14 @@ limit from power-on (SC-001), without exact times. The number of `Garbled` lines
 - `verify=n` and `signature_check` are still set (relevant to Story 4).
 
 **2026-12-27, H3, `ping` only: passed** once, after a power cycle. The box reached this computer at the default
-addresses. `upload` and `download` are not built yet.
+addresses.
+
+**2026-12-27, H3, transfers: passed.** 5 of 5 rounds of uploading 10 MB to `0x02000000` and downloading it again were
+identical, with the server answering from port 69 itself.
+
+**2026-12-27, H4: passed** without the box: an upload to `0x00C00000` is refused before the connection is opened.
+
+**H6 after the transfers**: not reported yet.
 
 **2026-12-27, H2: passed**, as reported by the user: no data with the receive wire disconnected, and the installed
 system running with `--no-fetch`, were both explained as expected. The system still starts normally.
@@ -186,5 +201,6 @@ system running with `--no-fetch`, were both explained as expected. The system st
 | Item | Settled by | If it differs |
 |------|------------|---------------|
 | How often characters get lost (`Garbled` with `--verbose`) | H1 | Look for the cause, if it is more than occasional |
+| The installed system still starts after transfers | H6 | Stop, and find out what was changed |
 | YMODEM works with the box's own bootloader build | H5 | Adjust R6; TFTP is unaffected |
 | Kernel boots with an uploaded root filesystem | H5 | Story 4 stays unconfirmed |

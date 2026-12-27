@@ -130,20 +130,20 @@ H3 and H4
 
 ### Tests for User Story 3
 
-- [ ] T032 [P] [US3] Write failing tests in src/device.rs for the write check (both ends of the window, address overflow, empty, misaligned, overlapping) and the chip check (this chip in any letter case, another chip, no chip line)
-- [ ] T033 [P] [US3] Write failing tests in src/tftp.rs for the server, using a localhost client, covering each fact in research.md R5: `blksize`, unknown options ignored, block numbers past 65535, extra empty block, resending only after a timeout, unknown file name, other addresses ignored, downloads larger than expected refused, stopping at once, and the three start failures in contracts/cli.md
-- [ ] T034 [P] [US3] Write failing tests in src/console.rs for `setenv`, `ping` and `tftp`: `;` escaped; control characters and non-ASCII text refused; `#` extends the limit but retry marks do not; `TFTP error` reported at once. DONE for `setenv` and `ping`
-- [ ] T035 [P] [US3] Add a TFTP client to the simulated box in tests/common/mod.rs that acts on `tftp` commands, holds the box's memory, and can lose packets or stop early
-- [ ] T036 [US3] Write failing tests in tests/transfer.rs, through the library with a free TFTP port: upload and download of the same data are identical, including a size that fills its last block; an unconfirmed or short upload fails; a short download fails and leaves an existing destination unchanged; no `tftp` command when the server cannot start; another chip in the startup log is refused (depends on T035)
-- [ ] T037 [P] [US3] Write failing tests in tests/cli.rs: `ping` success and failure; an unsafe upload, a missing file and `download_sf` with any arguments are refused without connecting. DONE for `ping`
+- [X] T032 [P] [US3] Write failing tests in src/device.rs for the write check (both ends of the window, address overflow, empty, misaligned, overlapping) and the chip check (this chip in any letter case, another chip, no chip line)
+- [X] T033 [P] [US3] Write failing tests in src/tftp.rs for the server, using a localhost client, covering each fact in research.md R5: `blksize`, unknown options ignored, block numbers past 65535, extra empty block, resending only after a timeout, unknown file name, other addresses ignored, downloads larger than expected refused, stopping at once, and the three start failures in contracts/cli.md
+- [X] T034 [P] [US3] Write failing tests in src/console.rs for `setenv`, `ping` and `tftp`: `;` escaped; control characters and non-ASCII text refused; `#` extends the limit but retry marks do not; `TFTP error` reported at once
+- [X] T035 [P] [US3] Add a TFTP client to the simulated box in tests/common/mod.rs that acts on `tftp` commands, holds the box's memory, and can lose packets or stop early
+- [X] T036 [US3] Write failing tests in tests/transfer.rs, through the library with a free TFTP port: upload and download of the same data are identical, including a size that fills its last block; an unconfirmed or short upload fails; a short download fails and leaves an existing destination unchanged; no `tftp` command when the server cannot start; another chip in the startup log is refused (depends on T035)
+- [X] T037 [P] [US3] Write failing tests in tests/cli.rs: `ping` success and failure; an unsafe upload, a missing file and `download_sf` with any arguments are refused without connecting
 
 ### Implementation for User Story 3
 
-- [ ] T038 [P] [US3] Implement the device facts and both checks in src/device.rs, following data-model.md `Device.Write window`, `Device.Write alignment` and `Device.Chip line in the startup log`
-- [ ] T039 [P] [US3] Implement the server in src/tftp.rs (research.md R5)
-- [ ] T040 [P] [US3] Implement `setenv`, `ping` and `tftp` in src/console.rs. DONE for `setenv` and `ping`
-- [ ] T041 [US3] Implement `ping`, `upload`, `download` and the `download_sf` refusal in src/actions.rs, check writes before connecting in src/lib.rs, and add a Makefile target for each action (depends on T038, T039, T040). DONE for `ping`
-- [ ] T042 [US3] Add the actions, the write window, the network setup and its undo steps to README.md. DONE for `ping`, the network setup and its undo steps
+- [X] T038 [P] [US3] Implement the device facts and both checks in src/device.rs, following data-model.md `Device.Write window`, `Device.Write alignment` and `Device.Chip line in the startup log`
+- [X] T039 [P] [US3] Implement the server in src/tftp.rs (research.md R5)
+- [X] T040 [P] [US3] Implement `setenv`, `ping` and `tftp` in src/console.rs
+- [X] T041 [US3] Implement `ping`, `upload`, `download` and the `download_sf` refusal in src/actions.rs, check writes before connecting in src/lib.rs, and add a Makefile target for each action (depends on T038, T039, T040)
+- [X] T042 [US3] Add the actions, the write window, the network setup and its undo steps to README.md
 - [ ] T043 [US3] HARDWARE: Run steps H3, H4 and H6 of specs/002-hi3798mv100-support/quickstart.md and record the results in specs/002-hi3798mv100-support/research.md
 
 **Checkpoint**: 5 of 5 transfers are identical on the real box, and Android still starts

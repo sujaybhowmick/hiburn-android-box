@@ -173,3 +173,34 @@ test make_runs_ping ... FAILED
 test ping_sets_up_the_network_and_reports_the_answer ... FAILED
 test result: FAILED. 20 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.78s
 ```
+
+## Transfers (T032 to T037)
+
+```text
+test console::tests::failed_transfer_ends_at_once ... FAILED
+test console::tests::progress_extends_the_limit_of_a_transfer ... FAILED
+test console::tests::transfers ... FAILED
+test device::tests::chips ... FAILED
+test device::tests::reads ... FAILED
+test device::tests::safe_writes ... FAILED
+test device::tests::unsafe_writes ... FAILED
+test tftp::tests::a_new_request_starts_over ... FAILED
+test tftp::tests::clients_without_options ... FAILED
+test tftp::tests::download_with_the_options_of_the_box ... FAILED
+test tftp::tests::nonsense_is_ignored ... FAILED
+test tftp::tests::option_reply_is_never_repeated_by_itself ... FAILED
+test tftp::tests::other_computers_are_ignored ... FAILED
+test tftp::tests::stops_at_once_and_frees_the_port ... FAILED
+test tftp::tests::only_a_timeout_makes_it_send_again ... FAILED
+test tftp::tests::start_failures_are_explained ... FAILED
+test tftp::tests::too_much_data_is_refused ... FAILED
+test tftp::tests::unexpected_requests_are_refused ... FAILED
+test tftp::tests::upload_with_the_options_of_the_box ... FAILED
+test tftp::tests::block_numbers_start_over_after_65535 ... FAILED
+test result: FAILED. 42 passed; 20 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+test make_passes_the_options_of_transfers ... FAILED
+test serial_flash_is_refused ... FAILED
+test unsafe_transfers_are_refused_before_connecting ... FAILED
+test result: FAILED. 22 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.73s
+tests/transfer.rs: error: unrecognized subcommand 'upload'
+```

@@ -17,9 +17,14 @@ NO_FETCH ?=
 SUDO ?=
 # Any other options that go before the action
 ARGS ?=
+# Options of upload and download. Not taken from the environment
+SRC =
+DST =
+ADDR =
+SIZE =
 
 # Read by the shell, so quotes and spaces in them survive
-export SERIAL TELNET RESET_CMD
+export SERIAL TELNET RESET_CMD SRC DST ADDR SIZE
 
 HIBURN = $(if $(filter-out 0,$(SUDO)),sudo) "$(BIN)" $(if $(TELNET),--serial-over-telnet "$$TELNET",--serial "$$SERIAL") \
 	$(if $(RESET_CMD),--reset-cmd "$$RESET_CMD") $(if $(filter-out 0,$(NO_FETCH)),--no-fetch) $(ARGS)
@@ -28,13 +33,14 @@ HIBURN = $(if $(filter-out 0,$(SUDO)),sudo) "$(BIN)" $(if $(TELNET),--serial-ove
 MAKEFLAGS += --no-print-directory
 
 .DEFAULT_GOAL := help
-.PHONY: help printenv ping build test check clean
+.PHONY: help printenv ping upload download build test check clean
 
 help: ## List the targets
 	@grep -hE '^[a-z_]+:.*## ' $(MAKEFILE_LIST) | \
 		awk 'BEGIN {FS = ":.*## "} {printf "  make %-10s %s\n", $$1, $$2}'
 	@echo
 	@echo "Variables: SERIAL ($(SERIAL)), TELNET, RESET_CMD, NO_FETCH=1, SUDO=1, ARGS"
+	@echo "For upload and download: SRC, ADDR, SIZE, DST (./dump). They also need SUDO=1"
 
 # --- Actions ---
 
@@ -43,6 +49,12 @@ printenv: build ## Print U-Boot's variables
 
 ping: build ## Check the network between the box and this computer
 	@$(HIBURN) ping
+
+upload: build ## Copy the file SRC to the box's memory at ADDR
+	@$(HIBURN) upload $(if $(SRC),--src "$$SRC") $(if $(ADDR),--addr "$$ADDR")
+
+download: build ## Copy SIZE bytes of the box's memory at ADDR to the file DST
+	@$(HIBURN) download $(if $(ADDR),--addr "$$ADDR") $(if $(SIZE),--size "$$SIZE") $(if $(DST),--dst "$$DST")
 
 # --- Development ---
 

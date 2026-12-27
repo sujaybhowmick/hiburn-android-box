@@ -36,6 +36,9 @@ Constants, because there is one device and FR-009 says that settings must not we
 - Ranges do not overlap.
 - For the root filesystem, use the larger of the file size and `--initrd-size`.
 
+**Read check** for `download`: the size is above 0, and the size and the end of the range fit into 32 bits. U-Boot
+would write to memory instead of reading it if the size were 0.
+
 **Chip check** for `upload` and `boot`: if the startup log names a chip other than Hi3798MV100, refuse.
 If no chip is named, or with `--no-fetch`, continue.
 

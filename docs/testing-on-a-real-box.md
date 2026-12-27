@@ -140,7 +140,34 @@ make ping
 Expected after the power cycle: `Network is fine`. Then, with the box still on, run `make ping NO_FETCH=1`. Expected: the
 same, without a power cycle.
 
-## 11. Report the results
+## 11. Transfers (T043)
+
+Keep the cable connected and leave the box at its prompt from step 10. This copies 10 MB of random data to the box's
+memory and back, five times:
+
+```console
+mkdir -p -m 700 ~/box-test
+head -c 10M /dev/urandom > ~/box-test/t.bin
+for i in $(seq 5); do
+  if make upload SUDO=1 NO_FETCH=1 SRC=$HOME/box-test/t.bin ADDR=0x02000000 &&
+     make download SUDO=1 NO_FETCH=1 ADDR=0x02000000 SIZE=10M DST=$HOME/box-test/t$i.out &&
+     cmp ~/box-test/t.bin ~/box-test/t$i.out
+  then echo "transfer $i: IDENTICAL"
+  else echo "transfer $i: FAIL"
+  fi
+done
+```
+
+Passed if all five say `IDENTICAL`. Then check that an unsafe address is refused at once, with nothing sent to the box:
+
+```console
+make upload NO_FETCH=1 SRC=$HOME/box-test/t.bin ADDR=0x00C00000
+```
+
+Expected: `Refused to write`, with the safe addresses. Finally switch the box off and on without the program. Its
+system has to start normally.
+
+## 12. Report the results
 
 Copy this and fill it in:
 
@@ -153,6 +180,9 @@ Step 7  no data (T031):            pass / fail, after __ seconds
 Step 8  system running (T031):     pass / fail
 Step 9  system still starts:       yes / no
 Step 10 ping:                      pass / fail
+Step 11 transfers (T043):          __ of 5 identical
+        unsafe address refused:    yes / no
+        system still starts:       yes / no
 Notes:
 ```
 
@@ -180,6 +210,8 @@ commands to it with `>>`. This output can contain the MAC address too.
 | `No known U-Boot prompt appeared` | If the last line shown is a prompt other than `fastboot#`, add `ARGS="--prompt 'THAT PROMPT'"` and report it |
 | `Nothing received` in step 8 | The system's serial console may be turned off. Report it, it isn't dangerous |
 | `The box can't reach` | Check the cable, and with `ip -br addr` that this computer has `192.168.10.2` on that port |
+| `Can't start the TFTP server` | The message names the cause: add `SUDO=1`, stop another TFTP server, or give this computer the address |
+| `made no progress` or `Retry count exceeded` | If `make ping` works, a firewall on this computer probably blocks UDP port 69 |
 | `The box received a garbled command` | It failed 3 times in a row, so the line is noisy: use shorter wires and check GND. A single garbled command is typed again automatically and shows as `Garbled` with `--verbose` |
 
 If interruption never works, stop and report it. Transfers and booting depend on it, so they aren't started until

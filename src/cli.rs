@@ -7,7 +7,7 @@ use std::time::Duration;
 use clap::{Arg, ArgAction, ArgGroup, ArgMatches, Command, value_parser};
 
 use crate::actions::Action;
-use crate::config::{SETTINGS, Settings};
+use crate::config::{SETTINGS, Settings, parse_size};
 use crate::device;
 use crate::transport::serial::SerialSpec;
 use crate::transport::telnet::parse_endpoint;
@@ -133,6 +133,35 @@ fn command() -> Command {
         .subcommand(Command::new("printenv").about("Print U-Boot's variables"))
         .subcommand(
             Command::new("ping").about("Check the network between the box and this computer"),
+        )
+        .subcommand(
+            Command::new("upload")
+                .about("Copy a file to the box's memory over the network")
+                .arg(path_arg("src").required(true).help("File to copy"))
+                .arg(
+                    size_arg("addr", "ADDR")
+                        .help("Address in the box's memory, from 0x01000000 up to 0x3e000000"),
+                ),
+        )
+        .subcommand(
+            Command::new("download")
+                .about("Copy the box's memory to a file over the network")
+                .arg(size_arg("addr", "ADDR").help("Address in the box's memory"))
+                .arg(size_arg("size", "SIZE").help("Number of bytes, like 4096, 0x1000 or 4K"))
+                .arg(
+                    path_arg("dst")
+                        .default_value("./dump")
+                        .help("File to create or replace"),
+                ),
+        )
+        // Exists in the Python version, for cameras. Refused with an explanation.
+        .subcommand(
+            Command::new("download_sf").hide(true).arg(
+                Arg::new("ignored")
+                    .num_args(0..)
+                    .trailing_var_arg(true)
+                    .allow_hyphen_values(true),
+            ),
         );
 
     SETTINGS.iter().fold(command, |command, setting| {
@@ -145,6 +174,21 @@ fn command() -> Command {
                 .help(format!("{} [default: {}]", setting.help, setting.default)),
         )
     })
+}
+
+fn path_arg(name: &'static str) -> Arg {
+    Arg::new(name)
+        .long(name)
+        .value_name("FILE")
+        .value_parser(value_parser!(PathBuf))
+}
+
+fn size_arg(name: &'static str, value_name: &'static str) -> Arg {
+    Arg::new(name)
+        .long(name)
+        .value_name(value_name)
+        .required(true)
+        .value_parser(parse_size)
 }
 
 fn check_setting(key: &str, text: &str) -> Result<String, String> {
@@ -184,10 +228,20 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Cli {
     }
 }
 
-fn parse_action(name: &str, _options: ArgMatches) -> Action {
+fn parse_action(name: &str, mut options: ArgMatches) -> Action {
     match name {
         "printenv" => Action::Printenv,
         "ping" => Action::Ping,
+        "upload" => Action::Upload {
+            src: options.remove_one("src").expect("required"),
+            addr: options.remove_one("addr").expect("required"),
+        },
+        "download" => Action::Download {
+            dst: options.remove_one("dst").expect("has a default"),
+            addr: options.remove_one("addr").expect("required"),
+            size: options.remove_one("size").expect("required"),
+        },
+        "download_sf" => Action::DownloadSf,
         _ => unreachable!("clap accepts only declared actions"),
     }
 }

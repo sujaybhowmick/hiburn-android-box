@@ -7,7 +7,7 @@ Supported: boxes with 1 GB of RAM, eMMC and the vendor's *Fastboot 3.3.0* (a U-B
 fastboot). IP cameras are not supported.
 
 > **Status:** `printenv` works against a simulated box. On a real box it passed 10 of 10 power cycles.
-> `ping` works there too. Transfers and booting are planned.
+> `ping` works there too, and 5 of 5 transfers of 10 MB to its memory and back were identical. Booting is planned.
 > [Testing on a real box](docs/testing-on-a-real-box.md) explains how to check it.
 
 Nothing this tool does is saved on the box: a power cycle brings the original system back.
@@ -54,6 +54,7 @@ make printenv NO_FETCH=1
 | `NO_FETCH` | none | `--no-fetch`, when set to `1` |
 | `SUDO` | none | Running the program with `sudo`, when set to `1`. The build still runs as you. Don't use `sudo make`: root usually has no Rust |
 | `ARGS` | none | Any other options that go before the action |
+| `SRC`, `DST`, `ADDR`, `SIZE` | none | `--src`, `--dst`, `--addr` and `--size` of `upload` and `download` |
 
 If an action fails, `make` ends with status 2, whatever the program's own status was.
 
@@ -63,6 +64,10 @@ If an action fails, `make` ends with status 2, whatever the program's own status
 |--------|--------------|
 | `printenv` | Prints U-Boot's variables. They include the box's MAC address, so take care when sharing them |
 | `ping` | Gives the box a network address until its next power cycle, then checks that it reaches this computer |
+| `upload --src FILE --addr ADDR` | Copies a file to the box's memory. Needs `sudo` |
+| `download --addr ADDR --size SIZE [--dst FILE]` | Copies the box's memory to a file, by default `./dump`. Needs `sudo` |
+
+`download_sf` from the Python version is refused, because this box has no serial flash.
 
 ### Options
 
@@ -105,7 +110,7 @@ of them.
 
 ## Network
 
-`ping` needs a network cable from the box to this computer, directly or through a switch, and this computer needs the
+`ping`, `upload` and `download` need a network cable from the box to this computer, directly or through a switch, and this computer needs the
 address from `--net-host_ip_mask`. Replace `eth0` with your port. The box drops the link between commands, so
 NetworkManager has to leave the port alone. **This disconnects whatever else uses that port:**
 
@@ -121,6 +126,23 @@ To undo it:
 sudo ip addr del 192.168.10.2/24 dev eth0
 sudo nmcli device set eth0 managed yes
 ```
+
+### Transfers
+
+```console
+make upload SUDO=1 SRC=image.bin ADDR=0x02000000
+make download SUDO=1 NO_FETCH=1 ADDR=0x02000000 SIZE=10M DST=copy.bin
+```
+
+- The data goes to the box's **memory** only, so it is gone after a power cycle.
+- `upload` accepts only addresses from `0x01000000` up to `0x3E000000` that are a multiple of 64. The bootloader itself
+  uses the memory outside that range. Settings can't change this.
+- `upload` refuses another chip than Hi3798MV100, if the startup log names one. With `--no-fetch` there is no log to
+  check.
+- `sudo` is needed because U-Boot expects a TFTP server on port 69. The program runs its own during the transfer, which
+  offers only that one file, and only to the box. Stop any other TFTP server first. A firewall has to let the box reach
+  UDP port 69.
+- A transfer counts as successful only if every byte has arrived. An incomplete download isn't saved.
 
 ## If the prompt isn't reached
 

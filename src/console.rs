@@ -3,6 +3,7 @@
 use std::net::Ipv4Addr;
 use std::time::Duration;
 
+use crate::device;
 use crate::error::{Error, Result};
 use crate::transport::Transport;
 
@@ -20,6 +21,8 @@ const TYPE_ATTEMPTS: usize = 3;
 const ECHO_LIMIT: Duration = Duration::from_secs(5);
 const ECHO_QUIET_TIME: Duration = Duration::from_secs(1);
 const REPLY_LIMIT: Duration = Duration::from_secs(60);
+/// `tftp` prints it for every 64 blocks. Its marks for repeated attempts are different.
+const PROGRESS: u8 = b'#';
 const SHOWN_LINES: usize = 10;
 
 pub struct Console {
@@ -170,12 +173,29 @@ impl Console {
         )))
     }
 
+    /// Copies a file from the TFTP server to the box's memory. The caller has to check the address.
+    pub fn tftp_upload(&mut self, addr: u64, name: &str) -> Result<Vec<String>> {
+        self.run_transfer(&format!("tftp {addr:#x} {name}"))
+    }
+
+    /// Copies the box's memory to a file on the TFTP server.
+    pub fn tftp_download(&mut self, addr: u64, name: &str, size: u64) -> Result<Vec<String>> {
+        device::check_reads(addr, size)?; // U-Boot would write instead, if the size were 0
+        self.run_transfer(&format!("tftp {addr:#x} {name} {size:#x}"))
+    }
+
+    fn run_transfer(&mut self, command: &str) -> Result<Vec<String>> {
+        self.type_command(command)?;
+        self.transport.write_all(b"\n")?;
+        self.read_reply(command, true)
+    }
+
     /// Runs a command and returns its output. Not public, so that nothing outside can send commands that
     /// write to the box's storage.
     fn run(&mut self, command: &str) -> Result<Vec<String>> {
         self.type_command(command)?;
         self.transport.write_all(b"\n")?;
-        self.read_reply(command)
+        self.read_reply(command, false)
     }
 
     /// Types a command without running it, and checks its echo. The box sometimes loses a character, so a
@@ -218,8 +238,9 @@ impl Console {
             .to_owned()
     }
 
-    fn read_reply(&mut self, command: &str) -> Result<Vec<String>> {
-        let deadline = self.now() + REPLY_LIMIT;
+    /// The time limit of a transfer counts from its last sign of progress.
+    fn read_reply(&mut self, command: &str, is_transfer: bool) -> Result<Vec<String>> {
+        let mut deadline = self.now() + REPLY_LIMIT;
         let mut reply = Vec::new();
         let mut is_first = true;
         loop {
@@ -236,23 +257,44 @@ impl Console {
                         "The box's U-Boot can't do this: {line}"
                     )));
                 }
+                let has_failed = is_transfer && has_transfer_failed(&line);
                 reply.push(line);
+                if has_failed {
+                    return self.stop_command(command, "failed.", &reply);
+                }
             }
             if self.is_prompt(&self.partial_line()) {
                 self.pending.clear();
                 return Ok(reply);
             }
             if self.now() >= deadline {
-                self.transport.write_all(CTRL_C)?; // leaves the box at its prompt
                 reply.push(self.partial_line());
-                return Err(Error::new(format!(
-                    "U-Boot's command '{command}' didn't finish in {} seconds.{}",
-                    REPLY_LIMIT.as_secs(),
-                    format_lines(&last_lines(&reply))
-                )));
+                let limit = REPLY_LIMIT.as_secs();
+                let problem = if is_transfer {
+                    format!(
+                        "made no progress in {limit} seconds. Check the network with the ping action. \
+                         If that works, a firewall may be blocking UDP port 69 on this computer."
+                    )
+                } else {
+                    format!("didn't finish in {limit} seconds.")
+                };
+                return self.stop_command(command, &problem, &reply);
             }
+            let received = self.pending.len();
             self.receive(deadline - self.now())?;
+            if is_transfer && self.pending[received..].contains(&PROGRESS) {
+                deadline = self.now() + REPLY_LIMIT;
+            }
         }
+    }
+
+    /// Leaves the box at its prompt.
+    fn stop_command<T>(&mut self, command: &str, problem: &str, reply: &[String]) -> Result<T> {
+        self.transport.write_all(CTRL_C)?;
+        Err(Error::new(format!(
+            "U-Boot's command '{command}' {problem}{}",
+            format_lines(&last_lines(reply))
+        )))
     }
 
     /// Waits for more input. Returns whether any has arrived.
@@ -292,6 +334,12 @@ impl Console {
             eprintln!("{text}");
         }
     }
+}
+
+/// U-Boot would start the transfer again after these, and restart the box in the end.
+fn has_transfer_failed(line: &str) -> bool {
+    let line = line.trim_start();
+    line.starts_with("TFTP error:") || line.starts_with("Retry count exceeded")
 }
 
 /// Without line endings, and without the null bytes that appear when the power is switched on
@@ -614,6 +662,60 @@ mod tests {
             assert!(message.contains("192.168.10.2"), "{message}");
             assert!(message.contains("cable"), "{message}");
             assert!(message.contains(answer.trim_end()), "{message}");
+        }
+    }
+
+    const UPLOAD: &str = "tftp 0x2000000 file";
+
+    #[test]
+    fn transfers() {
+        let done = "Downloading: *\x08#\r\ndone\r\nBytes transferred = 5 (5 hex)\r\n";
+        let fake = Fake::default().reply(UPLOAD, [data(done), data(PROMPT)]);
+        let reply = console(&fake).tftp_upload(0x0200_0000, "file").unwrap();
+        assert_eq!(reply.last().unwrap(), "Bytes transferred = 5 (5 hex)");
+
+        let fake = Fake::default().reply("tftp 0x2000000 file 0x1f", [data(PROMPT)]);
+        let mut console = console(&fake);
+        console.tftp_download(0x0200_0000, "file", 0x1F).unwrap();
+        let count = fake.sent_bytes().len();
+        // Would make U-Boot write to its memory
+        assert!(console.tftp_download(0x0200_0000, "file", 0).is_err());
+        assert_eq!(fake.sent_bytes().len(), count);
+    }
+
+    #[test]
+    fn progress_extends_the_limit_of_a_transfer() {
+        let progress = (0..3).flat_map(|_| [silence(35_000), data("#")]);
+        let end = [data("\r\ndone\r\n"), data(PROMPT)];
+        let fake = Fake::default().reply(UPLOAD, progress.chain(end));
+        console(&fake).tftp_upload(0x0200_0000, "file").unwrap();
+
+        // Marks of repeated attempts aren't progress
+        for mark in ["T ", "%"] {
+            let fake = Fake::default().reply(UPLOAD, [data("#"), endless(mark)]);
+            let result = console(&fake).tftp_upload(0x0200_0000, "file");
+            let message = result.unwrap_err().to_string();
+            assert!(message.contains("no progress"), "{message}");
+            assert!(message.contains("ping"), "{message}");
+            assert!(fake.now() >= LIMIT && fake.now() < seconds(63));
+            assert_eq!(fake.sent().last().unwrap().1, b"\x03");
+        }
+    }
+
+    #[test]
+    fn failed_transfer_ends_at_once() {
+        // U-Boot would start again, and restart the box in the end
+        for text in [
+            "TFTP error: 'Disk full' (3)",
+            "Retry count exceeded; starting again",
+        ] {
+            let output = format!("Downloading: *\x08#\r\n{text}\r\n");
+            let fake = Fake::default().reply(UPLOAD, [data(output), endless("#")]);
+            let result = console(&fake).tftp_upload(0x0200_0000, "file");
+            let message = result.unwrap_err().to_string();
+            assert!(message.contains(text), "{message}");
+            assert!(fake.now() < seconds(3));
+            assert_eq!(fake.sent().last().unwrap().1, b"\x03");
         }
     }
 

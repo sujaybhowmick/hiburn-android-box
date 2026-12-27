@@ -61,7 +61,7 @@ mem=<bytes> console=<console> ip=<device>:<host>:<gw>:<mask>:<name>::off:<dns1>:
 
 `make <action>` runs each implemented action, and `make` lists them. Variables: `SERIAL`
 (`/dev/ttyUSB0:115200`), `TELNET`, `RESET_CMD`, `NO_FETCH=1`, `SUDO=1` to run only the program as root, and `ARGS` for any other option before the
-action. `make` itself exits with 2 on any failure.
+action. `SRC`, `DST`, `ADDR` and `SIZE` are the options of the transfers. `download_sf` has no target. `make` itself exits with 2 on any failure.
 
 ## Output and exit status
 
@@ -89,6 +89,8 @@ action. `make` itself exits with 2 on any failure.
 | Serial port can't be opened | the port and reason; for missing permission, the `dialout` group |
 | Startup log names another chip (`upload`, `boot`) | the chip found, and that only Hi3798MV100 is supported |
 | Unsafe write | the file, its range and the allowed window, required multiple or overlap |
+| Unsafe download size (0, or beyond 4 GB) | the range and what is allowed |
+| `--src` or `--dst` isn't a regular file, or the folder is missing | the path |
 | TFTP server can't start | port in use, address missing or no permission, with the remedy. No `tftp` command is sent |
 | `ping` gets no answer | the address, what the box printed, and to check the cable and this computer's address |
 | Upload not confirmed | the file, its size and what the box received |
@@ -99,7 +101,8 @@ action. `make` itself exits with 2 on any failure.
 | Command garbled 3 times | what was sent and received, and that it was not run |
 | Prompt returns after `bootm` | that the kernel did not start, and the last lines received |
 
-Unsafe writes, unreadable files and `download_sf` are refused before connecting to the box.
+Unsafe transfers, unreadable files, a TFTP server that can't start and `download_sf` are reported before connecting
+to the box.
 
 With `--no-fetch` there is no startup log, so the chip cannot be checked. The help text says so.
 
