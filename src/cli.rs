@@ -1,12 +1,13 @@
 //! The command line.
 
 use std::ffi::OsString;
+use std::net::Ipv4Addr;
 use std::path::PathBuf;
 use std::time::Duration;
 
 use clap::{Arg, ArgAction, ArgGroup, ArgMatches, Command, value_parser};
 
-use crate::actions::Action;
+use crate::actions::{Action, BootIp, BootOptions};
 use crate::config::{SETTINGS, Settings, parse_size};
 use crate::device;
 use crate::transport::serial::SerialSpec;
@@ -154,6 +155,7 @@ fn command() -> Command {
                         .help("File to create or replace"),
                 ),
         )
+        .subcommand(boot_command())
         // Exists in the Python version, for cameras. Refused with an explanation.
         .subcommand(
             Command::new("download_sf").hide(true).arg(
@@ -174,6 +176,62 @@ fn command() -> Command {
                 .help(format!("{} [default: {}]", setting.help, setting.default)),
         )
     })
+}
+
+fn boot_command() -> Command {
+    let ip = |name: &'static str, help: &'static str| {
+        Arg::new(name)
+            .long(name)
+            .value_name("IP")
+            .value_parser(value_parser!(Ipv4Addr))
+            .help(help)
+    };
+    let word = |name: &'static str, value_name: &'static str, help: &'static str| {
+        Arg::new(name)
+            .long(name)
+            .value_name(value_name)
+            .value_parser(parse_word)
+            .help(help)
+    };
+    let flag = |name: &'static str, help: &'static str| {
+        Arg::new(name)
+            .long(name)
+            .action(ArgAction::SetTrue)
+            .help(help)
+    };
+    Command::new("boot")
+        .about("Copy a kernel and a root filesystem to the box's memory and start them")
+        .arg(path_arg("uimage").required(true).help("Kernel in uImage form"))
+        .arg(path_arg("rootfs").required(true).help("Root filesystem image, which stays in memory"))
+        .arg(
+            size_arg("upload-addr", "ADDR")
+                .required(false)
+                .help("Where to put the kernel, followed by the root filesystem [default: top of Linux memory]"),
+        )
+        .arg(
+            size_arg("initrd-size", "SIZE")
+                .required(false)
+                .help("Memory for the root filesystem [default: size of the file]"),
+        )
+        .arg(flag(
+            "ymodem",
+            "Use the serial line, which needs no network and no sudo, but about 15 minutes for 10 MB",
+        ))
+        .arg(flag("no-wait", "Don't show the kernel's output, end right after the start command"))
+        .arg(word("bootargs-ip", "VALUE", "Whole value of the kernel's ip= argument"))
+        .arg(ip("bootargs-ip-gw", "Gateway [default: this computer]"))
+        .arg(word("bootargs-ip-hostname", "NAME", "Host name [default: hi3798mv100]"))
+        .arg(ip("bootargs-ip-dns1", "First DNS server [default: this computer]"))
+        .arg(ip("bootargs-ip-dns2", "Second DNS server"))
+}
+
+/// Part of the kernel's arguments, which are separated by spaces
+fn parse_word(text: &str) -> Result<String, String> {
+    if !text.is_empty() && text.chars().all(|c| c.is_ascii_graphic()) {
+        Ok(text.to_owned())
+    } else {
+        Err("must be one word of plain characters".into())
+    }
 }
 
 fn path_arg(name: &'static str) -> Arg {
@@ -241,6 +299,21 @@ fn parse_action(name: &str, mut options: ArgMatches) -> Action {
             addr: options.remove_one("addr").expect("required"),
             size: options.remove_one("size").expect("required"),
         },
+        "boot" => Action::Boot(BootOptions {
+            uimage: options.remove_one("uimage").expect("required"),
+            rootfs: options.remove_one("rootfs").expect("required"),
+            upload_addr: options.remove_one("upload-addr"),
+            initrd_size: options.remove_one("initrd-size"),
+            ymodem: options.get_flag("ymodem"),
+            no_wait: options.get_flag("no-wait"),
+            ip: BootIp {
+                whole: options.remove_one("bootargs-ip"),
+                gateway: options.remove_one("bootargs-ip-gw"),
+                hostname: options.remove_one("bootargs-ip-hostname"),
+                dns1: options.remove_one("bootargs-ip-dns1"),
+                dns2: options.remove_one("bootargs-ip-dns2"),
+            },
+        }),
         "download_sf" => Action::DownloadSf,
         _ => unreachable!("clap accepts only declared actions"),
     }

@@ -8,6 +8,7 @@ pub mod device;
 pub mod error;
 pub mod tftp;
 pub mod transport;
+pub mod ymodem;
 
 use std::process::Command;
 use std::time::Instant;

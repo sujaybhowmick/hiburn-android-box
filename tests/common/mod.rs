@@ -3,6 +3,7 @@
 // Each test program uses only a part of it.
 #![allow(dead_code)]
 
+use std::collections::VecDeque;
 use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpListener, TcpStream, UdpSocket};
 use std::path::PathBuf;
@@ -12,7 +13,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 const CTRL_C: u8 = 0x03;
-const MEMORY_SIZE: usize = 64 << 20;
+/// Only what is used takes up real memory.
+const MEMORY_SIZE: usize = 1 << 30;
 const TICK: Duration = Duration::from_millis(5);
 const AUTOBOOT: &str = "Press Ctrl+C to stop autoboot";
 /// The real box allows no time at all. Unit tests cover that, on a clock that doesn't depend on the computer's load.
@@ -66,6 +68,7 @@ pub struct SimBox {
     port: u16,
     power_file: PathBuf,
     commands: Arc<Mutex<Vec<String>>>,
+    memory: Arc<Mutex<Vec<u8>>>,
 }
 
 impl SimBox {
@@ -82,11 +85,12 @@ impl SimBox {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let commands = Arc::new(Mutex::new(Vec::new()));
+        let memory = Arc::new(Mutex::new(vec![0; MEMORY_SIZE]));
         let mut device = Device {
             script,
             power_file: power_file.clone(),
             commands: commands.clone(),
-            memory: vec![0; MEMORY_SIZE],
+            memory: memory.clone(),
         };
         thread::spawn(move || {
             // The box stays on between runs of the program
@@ -102,6 +106,7 @@ impl SimBox {
             port,
             power_file,
             commands,
+            memory,
         }
     }
 
@@ -116,6 +121,10 @@ impl SimBox {
 
     pub fn power_on(&self) {
         std::fs::write(&self.power_file, "").unwrap();
+    }
+
+    pub fn memory(&self, addr: usize, size: usize) -> Vec<u8> {
+        self.memory.lock().unwrap()[addr..addr + size].to_vec()
     }
 
     /// Commands received so far
@@ -134,7 +143,7 @@ struct Device {
     script: Script,
     power_file: PathBuf,
     commands: Arc<Mutex<Vec<String>>>,
-    memory: Vec<u8>,
+    memory: Arc<Mutex<Vec<u8>>>,
 }
 
 impl Device {
@@ -191,10 +200,22 @@ impl Device {
         let words: Vec<_> = command.split(' ').collect();
         let reply = match (known, &words[..]) {
             (Some((_, reply)), _) => reply.to_string(),
-            (_, ["setenv", _, _]) => String::new(),
+            (_, ["setenv", _, _, ..]) => String::new(),
             (_, ["tftp", addr, name]) => self.tftp(parse_hex(addr), name, None),
             (_, ["tftp", addr, name, size]) => {
                 self.tftp(parse_hex(addr), name, Some(parse_hex(size)))
+            }
+            (_, ["loady", addr]) => self.loady(stream, parse_hex(addr))?,
+            (_, ["bootm", addr]) => {
+                let addr = parse_hex(addr);
+                let magic = self.memory.lock().unwrap()[addr..addr + 4].to_vec();
+                if magic == UIMAGE_MAGIC {
+                    stream.write_all(KERNEL_OUTPUT.as_bytes())?;
+                    loop {
+                        read_some(stream)?; // Linux is running
+                    }
+                }
+                "Wrong Image Format for bootm command\r\n".into()
             }
             _ => format!("Unknown command '{command}' - try 'help'\r\n"),
         };
@@ -214,8 +235,8 @@ impl Device {
         let result = match size {
             Some(size) => {
                 let size = if fault == Fault::Half { size / 2 } else { size };
-                link.send_file(request, &self.memory[addr..addr + size])
-                    .map(|()| size)
+                let data = self.memory.lock().unwrap()[addr..addr + size].to_vec();
+                link.send_file(request, &data).map(|()| size)
             }
             None => link.receive_file(request).map(|file| {
                 let size = if fault == Fault::Half {
@@ -223,7 +244,7 @@ impl Device {
                 } else {
                     file.len()
                 };
-                self.memory[addr..addr + size].copy_from_slice(&file[..size]);
+                self.store(addr, &file[..size]);
                 size
             }),
         };
@@ -235,6 +256,144 @@ impl Device {
                 format!("{progress}\r\ndone\r\nBytes transferred = {count} ({count:x} hex)\r\n")
             }
         }
+    }
+}
+
+/// What a kernel file starts with
+pub const UIMAGE_MAGIC: [u8; 4] = [0x27, 0x05, 0x19, 0x56];
+pub const KERNEL_OUTPUT: &str = "\r\n## Booting kernel from Legacy Image\r\n\r\nStarting kernel ...\r\n\r\n\
+    [    0.000000] Linux version 4.4.35\r\n";
+
+/// The box's receiver for `loady`, see `common/xyzModem.c` in its SDK
+struct Ymodem<'a> {
+    stream: &'a mut TcpStream,
+    pending: VecDeque<u8>,
+}
+
+enum Received {
+    Block(u8, Vec<u8>),
+    End,
+    Nothing,
+}
+
+impl Ymodem<'_> {
+    /// A byte, or nothing after a while (2 seconds on the real box)
+    fn byte(&mut self) -> std::io::Result<Option<u8>> {
+        let deadline = Instant::now() + Duration::from_millis(400);
+        while self.pending.is_empty() && Instant::now() < deadline {
+            self.pending.extend(read_some(self.stream)?);
+        }
+        let byte = self.pending.pop_front();
+        if byte == Some(0xFF) {
+            return self.byte_after_ff(); // telnet doubles it
+        }
+        Ok(byte)
+    }
+
+    fn byte_after_ff(&mut self) -> std::io::Result<Option<u8>> {
+        while self.pending.is_empty() {
+            self.pending.extend(read_some(self.stream)?);
+        }
+        assert_eq!(self.pending.pop_front(), Some(0xFF));
+        Ok(Some(0xFF))
+    }
+
+    fn receive(&mut self) -> std::io::Result<Received> {
+        let size = loop {
+            match self.byte()? {
+                None => return Ok(Received::Nothing),
+                Some(1) => break 128,
+                Some(2) => break 1024,
+                Some(4) => return Ok(Received::End),
+                Some(_) => {}
+            }
+        };
+        let mut packet = Vec::new();
+        for _ in 0..size + 4 {
+            match self.byte()? {
+                Some(byte) => packet.push(byte),
+                None => return Ok(Received::Nothing),
+            }
+        }
+        assert_eq!(packet[0] ^ packet[1], 0xFF);
+        Ok(Received::Block(packet[0], packet[2..size + 2].to_vec()))
+    }
+
+    /// Returns the file. The header's length cuts off the padding.
+    fn receive_file(&mut self, is_lossy: bool) -> std::io::Result<Vec<u8>> {
+        self.stream.write_all(b"C")?;
+        let header = loop {
+            match self.receive()? {
+                Received::Block(0, header) => break header,
+                _ => self.stream.write_all(b"C")?,
+            }
+        };
+        self.stream.write_all(&[ACK])?;
+        let size = header.split(|byte| *byte == 0).nth(1).unwrap();
+        let size: usize = String::from_utf8(size.to_vec()).unwrap().parse().unwrap();
+
+        let mut file = Vec::new();
+        let mut next = 1u8;
+        let mut is_first_try = is_lossy;
+        loop {
+            match self.receive()? {
+                Received::Block(number, _)
+                    if number == next && std::mem::take(&mut is_first_try) =>
+                {
+                    self.stream.write_all(b"C")?; // damaged
+                }
+                Received::Block(number, data) if number == next => {
+                    file.extend(data);
+                    next = next.wrapping_add(1);
+                    self.stream.write_all(&[ACK])?;
+                }
+                Received::Block(number, _) if number == next.wrapping_sub(1) => {
+                    self.stream.write_all(&[ACK])?;
+                }
+                Received::End => break,
+                _ => self.stream.write_all(b"C")?,
+            }
+        }
+        self.stream.write_all(&[ACK, ACK, b'C'])?;
+        assert!(
+            matches!(self.receive()?, Received::Block(0, _)),
+            "no closing header"
+        );
+        self.stream.write_all(&[ACK])?;
+        file.truncate(size);
+        Ok(file)
+    }
+}
+
+const ACK: u8 = 6;
+
+impl Device {
+    fn store(&mut self, addr: usize, data: &[u8]) {
+        self.memory.lock().unwrap()[addr..addr + data.len()].copy_from_slice(data);
+    }
+
+    fn loady(&mut self, stream: &mut TcpStream, addr: usize) -> std::io::Result<String> {
+        // The address may contain a C, which is also the signal to start
+        let text = format!(
+            "\r\n## Ready for binary (ymodem) download to 0x{addr:08X} at 115200 bps...\r\n"
+        );
+        stream.write_all(text.as_bytes())?;
+        let mut link = Ymodem {
+            stream,
+            pending: VecDeque::new(),
+        };
+        let mut file = link.receive_file(self.script.fault == Fault::Loss)?;
+        if self.script.fault == Fault::Half {
+            file.truncate(file.len() / 2);
+        }
+        self.store(addr, &file);
+        let count = file.len();
+        Ok(match self.script.fault {
+            Fault::Unconfirmed => "xyzModem - CRC mode\r\n".into(),
+            _ => format!(
+                "xyzModem - CRC mode\r\n## Total Size      = 0x{count:08x} = {count} Bytes\r\n"
+            ),
+        })
     }
 }
 

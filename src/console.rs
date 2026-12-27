@@ -6,6 +6,7 @@ use std::time::Duration;
 use crate::device;
 use crate::error::{Error, Result};
 use crate::transport::Transport;
+use crate::ymodem;
 
 /// Time since some fixed moment
 pub type Clock = Box<dyn Fn() -> Duration>;
@@ -21,6 +22,8 @@ const TYPE_ATTEMPTS: usize = 3;
 const ECHO_LIMIT: Duration = Duration::from_secs(5);
 const ECHO_QUIET_TIME: Duration = Duration::from_secs(1);
 const REPLY_LIMIT: Duration = Duration::from_secs(60);
+/// A kernel that has printed nothing for this long is left alone.
+const KERNEL_QUIET_TIME: Duration = Duration::from_secs(5);
 /// `tftp` prints it for every 64 blocks. Its marks for repeated attempts are different.
 const PROGRESS: u8 = b'#';
 const SHOWN_LINES: usize = 10;
@@ -149,12 +152,7 @@ impl Console {
 
     /// Sets a variable until the next power cycle.
     pub fn setenv(&mut self, name: &str, value: &str) -> Result<()> {
-        // A line break would start a second command
-        if !value.chars().all(|c| c == ' ' || c.is_ascii_graphic()) {
-            return Err(Error::new(format!(
-                "The value for U-Boot's variable '{name}' has characters that can't be sent: {value:?}."
-            )));
-        }
+        check_value(name, value)?;
         let value = value.replace(';', "\\;");
         self.run(&format!("setenv {name} {value}")).map(drop)
     }
@@ -184,17 +182,99 @@ impl Console {
         self.run_transfer(&format!("tftp {addr:#x} {name} {size:#x}"))
     }
 
-    fn run_transfer(&mut self, command: &str) -> Result<Vec<String>> {
+    /// Copies `data` to the box's memory over the serial line. The caller has to check the address.
+    pub fn loady(
+        &mut self,
+        addr: u64,
+        data: &[u8],
+        progress: &mut dyn FnMut(usize),
+    ) -> Result<Vec<String>> {
+        let command = &format!("loady {addr:#x}");
+        self.send_command(command)?;
+        let deadline = self.now() + REPLY_LIMIT;
+        // The line has to be complete, because its address may contain the letter that asks for the first packet
+        while let Some(line) = self.next_line(deadline)? {
+            check_known(&line)?;
+            if line.starts_with("## Ready") {
+                let received = std::mem::take(&mut self.pending);
+                self.pending =
+                    ymodem::send(&mut *self.transport, &*self.clock, received, data, progress)?;
+                return self.read_reply(command, false);
+            }
+        }
+        let problem = format!("didn't begin in {} seconds.", REPLY_LIMIT.as_secs());
+        self.stop_command(command, &problem, &[])
+    }
+
+    /// Starts a kernel, and passes its output to `show` until it pauses.
+    pub fn bootm(&mut self, addr: u64, show: &mut dyn FnMut(&str)) -> Result<()> {
+        self.bootm_without_waiting(addr)?;
+        let deadline = self.now() + REPLY_LIMIT;
+        let mut lines = Vec::new();
+        let mut is_started = false;
+        let mut is_first = true;
+        loop {
+            while let Some(line) = self.take_line() {
+                // The echo of Enter
+                if std::mem::take(&mut is_first) && line.is_empty() {
+                    continue;
+                }
+                if self.is_prompt(&line) {
+                    return Err(not_started(&lines));
+                }
+                show(&line);
+                is_started |= line.contains("Starting kernel");
+                lines.push(line);
+            }
+            let partial = self.partial_line();
+            if self.is_prompt(&partial) {
+                return Err(not_started(&lines));
+            }
+            let left = deadline.saturating_sub(self.now());
+            let has_ended = left.is_zero() || !self.receive(left.min(KERNEL_QUIET_TIME))?;
+            if has_ended && is_started {
+                if !partial.is_empty() {
+                    show(&partial);
+                }
+                return Ok(());
+            }
+            if left.is_zero() {
+                return Err(not_started(&lines));
+            }
+        }
+    }
+
+    pub fn bootm_without_waiting(&mut self, addr: u64) -> Result<()> {
+        self.send_command(&format!("bootm {addr:#x}"))
+    }
+
+    /// The next complete line, or nothing after the deadline
+    fn next_line(&mut self, deadline: Duration) -> Result<Option<String>> {
+        loop {
+            if let Some(line) = self.take_line() {
+                return Ok(Some(line));
+            }
+            if self.now() >= deadline {
+                return Ok(None);
+            }
+            self.receive(deadline - self.now())?;
+        }
+    }
+
+    fn send_command(&mut self, command: &str) -> Result<()> {
         self.type_command(command)?;
-        self.transport.write_all(b"\n")?;
+        self.transport.write_all(b"\n")
+    }
+
+    fn run_transfer(&mut self, command: &str) -> Result<Vec<String>> {
+        self.send_command(command)?;
         self.read_reply(command, true)
     }
 
     /// Runs a command and returns its output. Not public, so that nothing outside can send commands that
     /// write to the box's storage.
     fn run(&mut self, command: &str) -> Result<Vec<String>> {
-        self.type_command(command)?;
-        self.transport.write_all(b"\n")?;
+        self.send_command(command)?;
         self.read_reply(command, false)
     }
 
@@ -252,11 +332,7 @@ impl Console {
                 if self.is_prompt(&line) {
                     return Ok(reply);
                 }
-                if line.starts_with("Unknown command '") {
-                    return Err(Error::new(format!(
-                        "The box's U-Boot can't do this: {line}"
-                    )));
-                }
+                check_known(&line)?;
                 let has_failed = is_transfer && has_transfer_failed(&line);
                 reply.push(line);
                 if has_failed {
@@ -334,6 +410,30 @@ impl Console {
             eprintln!("{text}");
         }
     }
+}
+
+fn check_known(line: &str) -> Result<()> {
+    if line.starts_with("Unknown command '") {
+        return Err(Error::new(format!(
+            "The box's U-Boot can't do this: {line}"
+        )));
+    }
+    Ok(())
+}
+
+fn not_started(lines: &[String]) -> Error {
+    let lines = format_lines(&last_lines(lines));
+    Error::new(format!("The kernel did not start.{lines}"))
+}
+
+/// Refuses what could start a second command, or can't be typed.
+pub fn check_value(name: &str, value: &str) -> Result<()> {
+    if value.chars().all(|c| c == ' ' || c.is_ascii_graphic()) {
+        return Ok(());
+    }
+    Err(Error::new(format!(
+        "The value for U-Boot's variable '{name}' has characters that can't be sent: {value:?}."
+    )))
 }
 
 /// U-Boot would start the transfer again after these, and restart the box in the end.
@@ -716,6 +816,75 @@ mod tests {
             assert!(message.contains(text), "{message}");
             assert!(fake.now() < seconds(3));
             assert_eq!(fake.sent().last().unwrap().1, b"\x03");
+        }
+    }
+
+    const BOOTM: &str = "bootm 0x2000000";
+    const KERNEL: &str = "\r\nStarting kernel ...\r\n\r\n[    0.0] Linux version 4\r\n";
+
+    fn bootm(items: Vec<Item>) -> (Result<()>, Vec<String>, Fake) {
+        let fake = Fake::default().reply(BOOTM, items);
+        let mut shown = Vec::new();
+        let result = console(&fake).bootm(0x0200_0000, &mut |line| shown.push(line.to_owned()));
+        (result, shown, fake)
+    }
+
+    #[test]
+    fn started_kernel() {
+        let (result, shown, fake) = bootm(vec![data("## Booting\r\n"), data(KERNEL), data("half")]);
+        assert_eq!(result, Ok(()));
+        assert_eq!(shown[0], "## Booting");
+        assert_eq!(
+            shown[shown.len() - 2..],
+            ["[    0.0] Linux version 4", "half"]
+        );
+        assert!(fake.now() >= seconds(5) && fake.now() < seconds(8));
+
+        // A kernel that never stops talking
+        let (result, _, fake) = bootm(vec![data(KERNEL), endless("[    1.0] more\r\n")]);
+        assert_eq!(result, Ok(()));
+        assert!(fake.now() >= LIMIT && fake.now() < seconds(63));
+        assert!(!fake.sent_bytes().contains(&0x03), "it could reach Linux");
+    }
+
+    #[test]
+    fn refused_kernel() {
+        let answer = "Wrong Image Format for bootm command\r\nERROR: can't get kernel image!\r\n";
+        let (result, _, fake) = bootm(vec![data(answer), data(PROMPT)]);
+        let message = result.unwrap_err().to_string();
+        assert!(message.contains("did not start"), "{message}");
+        assert!(message.contains("Wrong Image Format"), "{message}");
+        assert!(fake.now() < seconds(3));
+
+        for items in [vec![], vec![data("Loading\r\n")]] {
+            let (result, _, fake) = bootm(items);
+            let message = result.unwrap_err().to_string();
+            assert!(message.contains("did not start"), "{message}");
+            assert!(fake.now() >= LIMIT && fake.now() < seconds(63));
+        }
+    }
+
+    #[test]
+    fn start_without_waiting() {
+        let fake = Fake::default().reply(BOOTM, [data(KERNEL)]);
+        let mut console = console(&fake);
+        console.bootm_without_waiting(0x0200_0000).unwrap();
+        assert_eq!(fake.sent_bytes(), b"bootm 0x2000000\n");
+        assert!(fake.now() < seconds(1));
+    }
+
+    #[test]
+    fn loady_that_does_not_begin() {
+        let answer = "Unknown command 'loady' - try 'help'\r\nfastboot# ";
+        for (items, expected) in [
+            (vec![data(answer)], "Unknown command 'loady'"),
+            (vec![], "60 seconds"),
+        ] {
+            let fake = Fake::default().reply("loady 0x2000000", items);
+            let result = console(&fake).loady(0x0200_0000, b"x", &mut |_| {});
+            let message = result.unwrap_err().to_string();
+            assert!(message.contains(expected), "{message}");
+            assert!(fake.now() < seconds(63));
         }
     }
 

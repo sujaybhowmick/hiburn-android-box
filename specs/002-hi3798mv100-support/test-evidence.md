@@ -204,3 +204,41 @@ test unsafe_transfers_are_refused_before_connecting ... FAILED
 test result: FAILED. 22 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.73s
 tests/transfer.rs: error: unrecognized subcommand 'upload'
 ```
+
+## Boot (T044 to T048)
+
+```text
+test actions::tests::kernel_arguments ... FAILED
+test actions::tests::images_that_do_not_fit ... FAILED
+test actions::tests::images_go_to_a_chosen_address ... FAILED
+test actions::tests::images_go_to_the_top_of_linux_memory ... FAILED
+test console::tests::refused_kernel ... FAILED
+test console::tests::loady_that_does_not_begin ... FAILED
+test console::tests::start_without_waiting ... FAILED
+test console::tests::started_kernel ... FAILED
+test ymodem::tests::a_late_answer_does_not_count_for_the_next_block ... FAILED
+test ymodem::tests::blocks_are_repeated_on_request_and_after_silence ... FAILED
+test ymodem::tests::checksum_when_the_receiver_wants_it ... FAILED
+test ymodem::tests::crc_is_the_one_of_xmodem ... FAILED
+test ymodem::tests::end_may_be_acknowledged_once_without_a_closing_header ... FAILED
+test ymodem::tests::progress_counts_accepted_bytes ... FAILED
+test ymodem::tests::receiver_can_cancel ... FAILED
+test ymodem::tests::silence_ends_after_a_minute ... FAILED
+test ymodem::tests::start_signal_after_the_header_is_ignored ... FAILED
+test ymodem::tests::whole_file_with_crc ... FAILED
+test ymodem::tests::block_numbers_wrap ... FAILED
+test result: FAILED. 62 passed; 19 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.09s
+test boot_options_are_checked ... FAILED
+test boot_over_the_serial_line_shows_the_kernel ... FAILED
+test unsafe_boots_are_refused_before_connecting ... FAILED
+test result: FAILED. 25 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.73s
+tests/transfer.rs: error: unrecognized subcommand 'boot'
+```
+
+`only_harmless_commands_are_sent` (T049) with `saveenv` added to the program for a moment:
+
+```text
+test only_harmless_commands_are_sent ... FAILED
+saveenv
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 10 filtered out; finished in 2.15s
+```

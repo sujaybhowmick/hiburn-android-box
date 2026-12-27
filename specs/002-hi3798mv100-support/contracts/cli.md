@@ -61,7 +61,8 @@ mem=<bytes> console=<console> ip=<device>:<host>:<gw>:<mask>:<name>::off:<dns1>:
 
 `make <action>` runs each implemented action, and `make` lists them. Variables: `SERIAL`
 (`/dev/ttyUSB0:115200`), `TELNET`, `RESET_CMD`, `NO_FETCH=1`, `SUDO=1` to run only the program as root, and `ARGS` for any other option before the
-action. `SRC`, `DST`, `ADDR` and `SIZE` are the options of the transfers. `download_sf` has no target. `make` itself exits with 2 on any failure.
+action. `SRC`, `DST`, `ADDR` and `SIZE` are the options of the transfers. `UIMAGE`,
+`ROOTFS`, `YMODEM=1` and `BOOT_ARGS` (any others) are those of `boot`. `download_sf` has no target. `make` itself exits with 2 on any failure.
 
 ## Output and exit status
 
@@ -99,7 +100,9 @@ action. `SRC`, `DST`, `ADDR` and `SIZE` are the options of the transfers. `downl
 | No reply for 60 seconds, or no progress for 60 seconds | the command and the last lines received |
 | `Unknown command` | the command's name |
 | Command garbled 3 times | what was sent and received, and that it was not run |
-| Prompt returns after `bootm` | that the kernel did not start, and the last lines received |
+| YMODEM: nothing accepted for 60 seconds, or cancelled by the box | that the transfer was cancelled, and what to check |
+| Images don't fit, or `--initrd-size 0` | the sizes and `--mem-linux_size`, or the option |
+| Prompt returns after `bootm`, or `Starting kernel` doesn't appear in 60 seconds | that the kernel did not start, and the last lines received |
 
 Unsafe transfers, unreadable files, a TFTP server that can't start and `download_sf` are reported before connecting
 to the box.

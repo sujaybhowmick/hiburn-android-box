@@ -10,7 +10,7 @@ use std::path::Path;
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
-use common::{Script, SimBox};
+use common::{Script, SimBox, UIMAGE_MAGIC};
 
 fn hiburn(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_hiburn-android-box"))
@@ -343,6 +343,78 @@ fn unsafe_transfers_are_refused_before_connecting() {
     assert!(download("/nonexistent/a.out", "32M", "1").contains("/nonexistent"));
     assert!(download(dir, "32M", "1").contains("not a file"));
     assert!(download("/dev/null", "32M", "1").contains("not a file"));
+}
+
+#[test]
+fn unsafe_boots_are_refused_before_connecting() {
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml");
+    let boot = |options: &[&str]| {
+        refusal(&[&["boot", "--uimage", file, "--rootfs", file], options].concat())
+    };
+    assert!(boot(&["--upload-addr", "0x00C00000"]).contains("0x01000000"));
+    assert!(boot(&["--initrd-size", "600M"]).contains("fit"));
+    assert!(boot(&["--initrd-size", "0"]).contains("--initrd-size"));
+    let missing = ["boot", "--uimage", "/nonexistent/k", "--rootfs", file];
+    assert!(refusal(&missing).contains("/nonexistent/k"));
+}
+
+#[test]
+fn boot_options_are_checked() {
+    for (options, expected) in [
+        (vec![], "--uimage"),
+        (
+            vec!["--uimage", "a", "--rootfs", "b", "--bootargs-ip-gw", "x"],
+            "--bootargs-ip-gw",
+        ),
+        (
+            vec![
+                "--uimage",
+                "a",
+                "--rootfs",
+                "b",
+                "--bootargs-ip-hostname",
+                "a b",
+            ],
+            "hostname",
+        ),
+        (
+            vec!["--uimage", "a", "--rootfs", "b", "--bootargs-ip", ""],
+            "--bootargs-ip",
+        ),
+    ] {
+        let output = hiburn(&[&["--serial", "/nonexistent/tty", "boot"], &options[..]].concat());
+        assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
+        assert!(stderr(&output).contains(expected), "{}", stderr(&output));
+    }
+}
+
+/// The real program needs no TFTP port for this, so it can do all of it.
+#[test]
+fn boot_over_the_serial_line_shows_the_kernel() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let (kernel, rootfs) = (dir.join("cli-uImage"), dir.join("cli-rootfs"));
+    std::fs::write(&kernel, [&UIMAGE_MAGIC[..], &[0xFF; 3000]].concat()).unwrap();
+    std::fs::write(&rootfs, "root").unwrap();
+    let device = SimBox::start(Script::default());
+    let output = make(&[
+        "boot",
+        &format!("TELNET={}", device.endpoint()),
+        &format!("RESET_CMD={}", device.power_command()),
+        &format!("UIMAGE={}", kernel.display()),
+        &format!("ROOTFS={}", rootfs.display()),
+        "YMODEM=1",
+        "BOOT_ARGS=--upload-addr 32M --bootargs-ip-hostname sim",
+    ]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert!(
+        stdout(&output).contains("Linux version 4.4.35"),
+        "{}",
+        stdout(&output)
+    );
+    assert!(stderr(&output).contains("100%"), "{}", stderr(&output));
+    let commands = device.commands();
+    assert!(commands[2].contains(":sim::off:"), "{commands:?}");
+    assert_eq!(commands[3], "bootm 0x2000000");
 }
 
 #[test]

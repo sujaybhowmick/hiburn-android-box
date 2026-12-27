@@ -92,6 +92,8 @@
   - The box waits up to 2 seconds for each byte, so wait 5 seconds before repeating a block.
   - The length in the header trims the padding, so nothing is written past the end of the file.
   - Three `CAN` bytes cancel. Ctrl+C does not.
+- **Found while testing**: the box's report can arrive together with its last answer, so the sender hands back what it
+  has read too much. Otherwise a complete upload looks unconfirmed.
 - **Success**: `## Total Size = ... = N Bytes` with N equal to the file size.
 - **Duration**: at 115200 baud, about 11 KB per second, so 10 MB takes about 15 minutes. Show progress.
 
@@ -120,7 +122,17 @@
 - **Rationale**: PY reports success even when the kernel was refused, which contradicts FR-016's intent.
 - **Limit**: The load address inside the kernel image is not checked, as in PY. A wrong one gives a failed
   boot, which a power cycle undoes. The box's own kernel uses `0x02000000`.
-- **Open**: The kernel was only started on the box with a USB root filesystem so far. H5 settles the rest.
+- **When `boot` ends**: the kernel counts as started once `Starting kernel` appears and the prompt doesn't return. The
+  output is shown until it pauses for 5 seconds, for 60 seconds at most.
+- **Size**: Linux copies the root filesystem while it starts, so the image has to be much smaller than the box's
+  memory. The 512 MB image that is installed on the eMMC can't be used this way.
+- **`vmalloc=500M`** in the box's `bootargs_1G`, if the bootloader adds it, probably leaves only about 508 MB directly
+  usable by the kernel, and the default places the root filesystem just below 512 MB. Not confirmed on the box.
+  `--upload-addr 0x08000000` avoids the question.
+- **`ip=`** only has an effect if the kernel has IP autoconfiguration (`CONFIG_IP_PNP`). The box's 4.4.35 kernel contains
+  none of its messages, and kept its built-in host name on the box, so it ignores the argument.
+- A cpio archive with `/init` works as the root filesystem too. The kernel then runs `/init` and ignores
+  `root=/dev/ram0`.
 
 ## R10. Making eMMC writes impossible
 
@@ -191,7 +203,15 @@ identical, with the server answering from port 69 itself.
 
 **2026-12-27, H4: passed** without the box: an upload to `0x00C00000` is refused before the connection is opened.
 
-**H6 after the transfers**: not reported yet.
+**2026-12-27, H6 after the transfers: passed.** The installed Debian 13 starts from the eMMC up to its login prompt.
+
+**2026-12-27, H5, first half: passed** once, as reported by the user. The box's own 4.4.35 kernel (10.7 MB) started with
+a 1.4 MB BusyBox cpio archive as its root filesystem, reached its shell, and `boot` ended normally. The suggested command
+used the network and `--upload-addr 0x08000000`. The default address is still untested.
+
+**2026-12-27, H5, second half: passed** once, as reported by the user. `boot --ymodem` sent the same kernel (10740379
+bytes) and archive (1384960 bytes) over the serial line at 115200 baud, and the system reached its shell. So R6 fits the
+box's own bootloader build. H6 after `boot` is still open.
 
 **2026-12-27, H2: passed**, as reported by the user: no data with the receive wire disconnected, and the installed
 system running with `--no-fetch`, were both explained as expected. The system still starts normally.
@@ -201,6 +221,5 @@ system running with `--no-fetch`, were both explained as expected. The system st
 | Item | Settled by | If it differs |
 |------|------------|---------------|
 | How often characters get lost (`Garbled` with `--verbose`) | H1 | Look for the cause, if it is more than occasional |
-| The installed system still starts after transfers | H6 | Stop, and find out what was changed |
 | YMODEM works with the box's own bootloader build | H5 | Adjust R6; TFTP is unaffected |
 | Kernel boots with an uploaded root filesystem | H5 | Story 4 stays unconfirmed |

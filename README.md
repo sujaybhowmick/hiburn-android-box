@@ -7,7 +7,8 @@ Supported: boxes with 1 GB of RAM, eMMC and the vendor's *Fastboot 3.3.0* (a U-B
 fastboot). IP cameras are not supported.
 
 > **Status:** `printenv` works against a simulated box. On a real box it passed 10 of 10 power cycles.
-> `ping` works there too, and 5 of 5 transfers of 10 MB to its memory and back were identical. Booting is planned.
+> `ping` works there too, and 5 of 5 transfers of 10 MB to its memory and back were identical. `boot` has
+> started a small rescue system there over the network and over the serial line, with `--upload-addr 0x08000000`.
 > [Testing on a real box](docs/testing-on-a-real-box.md) explains how to check it.
 
 Nothing this tool does is saved on the box: a power cycle brings the original system back.
@@ -55,6 +56,9 @@ make printenv NO_FETCH=1
 | `SUDO` | none | Running the program with `sudo`, when set to `1`. The build still runs as you. Don't use `sudo make`: root usually has no Rust |
 | `ARGS` | none | Any other options that go before the action |
 | `SRC`, `DST`, `ADDR`, `SIZE` | none | `--src`, `--dst`, `--addr` and `--size` of `upload` and `download` |
+| `UIMAGE`, `ROOTFS` | none | `--uimage` and `--rootfs` of `boot` |
+| `YMODEM` | none | `--ymodem` of `boot`, when set to `1` |
+| `BOOT_ARGS` | none | Any other options of `boot` |
 
 If an action fails, `make` ends with status 2, whatever the program's own status was.
 
@@ -66,6 +70,7 @@ If an action fails, `make` ends with status 2, whatever the program's own status
 | `ping` | Gives the box a network address until its next power cycle, then checks that it reaches this computer |
 | `upload --src FILE --addr ADDR` | Copies a file to the box's memory. Needs `sudo` |
 | `download --addr ADDR --size SIZE [--dst FILE]` | Copies the box's memory to a file, by default `./dump`. Needs `sudo` |
+| `boot --uimage FILE --rootfs FILE` | Copies a kernel and a root filesystem to the box's memory and starts them. Needs `sudo`, except with `--ymodem` |
 
 `download_sf` from the Python version is refused, because this box has no serial flash.
 
@@ -143,6 +148,36 @@ make download SUDO=1 NO_FETCH=1 ADDR=0x02000000 SIZE=10M DST=copy.bin
   offers only that one file, and only to the box. Stop any other TFTP server first. A firewall has to let the box reach
   UDP port 69.
 - A transfer counts as successful only if every byte has arrived. An incomplete download isn't saved.
+
+### Boot
+
+```console
+make boot SUDO=1 UIMAGE=uImage ROOTFS=rootfs.img
+make boot YMODEM=1 UIMAGE=uImage ROOTFS=rootfs.img BOOT_ARGS="--upload-addr 0x08000000"
+```
+
+Both files must be made for the Hi3798MV100: a kernel in uImage form, and a root filesystem that Linux can run from
+memory. It has to be much smaller than the box's 1 GB, because Linux copies it while starting. Nothing is written to the
+eMMC by this program, but the Linux that you start could do so. A power cycle brings the installed system back.
+
+| Option | Default | Meaning |
+|--------|---------|---------|
+| `--upload-addr ADDR` | top of `--mem-linux_size` | Where to put the kernel, followed by the root filesystem |
+| `--initrd-size SIZE` | size of the file | Memory for the root filesystem |
+| `--ymodem` | off | Use the serial line. Needs no network and no `sudo`, but about 15 minutes for 10 MB |
+| `--no-wait` | off | End right after the start command, without showing the kernel's output |
+| `--bootargs-ip VALUE` | built from the next four | Whole value of the kernel's `ip=` argument |
+| `--bootargs-ip-gw IP` | this computer | Gateway |
+| `--bootargs-ip-hostname NAME` | `hi3798mv100` | Host name |
+| `--bootargs-ip-dns1 IP` | this computer | First DNS server |
+| `--bootargs-ip-dns2 IP` | none | Second DNS server |
+
+- The kernel's output is shown until it pauses for 5 seconds. Open the serial port with another program, such as picocom,
+  to go on.
+- The `--bootargs-ip` options only work if the kernel can set up the network itself (`CONFIG_IP_PNP`). The 4.4.35 kernel
+  of the tested box can't, so set the address after the start, for example with `ip`.
+- The address in the kernel file, to which U-Boot copies it, isn't checked. A wrong one can make the start fail, which a
+  power cycle undoes.
 
 ## If the prompt isn't reached
 

@@ -22,9 +22,14 @@ SRC =
 DST =
 ADDR =
 SIZE =
+# Options of boot. BOOT_ARGS are any others, YMODEM=1 uses the serial line
+UIMAGE =
+ROOTFS =
+YMODEM =
+BOOT_ARGS =
 
 # Read by the shell, so quotes and spaces in them survive
-export SERIAL TELNET RESET_CMD SRC DST ADDR SIZE
+export SERIAL TELNET RESET_CMD SRC DST ADDR SIZE UIMAGE ROOTFS
 
 HIBURN = $(if $(filter-out 0,$(SUDO)),sudo) "$(BIN)" $(if $(TELNET),--serial-over-telnet "$$TELNET",--serial "$$SERIAL") \
 	$(if $(RESET_CMD),--reset-cmd "$$RESET_CMD") $(if $(filter-out 0,$(NO_FETCH)),--no-fetch) $(ARGS)
@@ -33,7 +38,7 @@ HIBURN = $(if $(filter-out 0,$(SUDO)),sudo) "$(BIN)" $(if $(TELNET),--serial-ove
 MAKEFLAGS += --no-print-directory
 
 .DEFAULT_GOAL := help
-.PHONY: help printenv ping upload download build test check clean
+.PHONY: help printenv ping upload download boot build test check clean
 
 help: ## List the targets
 	@grep -hE '^[a-z_]+:.*## ' $(MAKEFILE_LIST) | \
@@ -41,6 +46,7 @@ help: ## List the targets
 	@echo
 	@echo "Variables: SERIAL ($(SERIAL)), TELNET, RESET_CMD, NO_FETCH=1, SUDO=1, ARGS"
 	@echo "For upload and download: SRC, ADDR, SIZE, DST (./dump). They also need SUDO=1"
+	@echo "For boot: UIMAGE, ROOTFS, YMODEM=1 or SUDO=1, BOOT_ARGS"
 
 # --- Actions ---
 
@@ -55,6 +61,10 @@ upload: build ## Copy the file SRC to the box's memory at ADDR
 
 download: build ## Copy SIZE bytes of the box's memory at ADDR to the file DST
 	@$(HIBURN) download $(if $(ADDR),--addr "$$ADDR") $(if $(SIZE),--size "$$SIZE") $(if $(DST),--dst "$$DST")
+
+boot: build ## Start the kernel UIMAGE with the root filesystem ROOTFS from memory
+	@$(HIBURN) boot $(if $(UIMAGE),--uimage "$$UIMAGE") $(if $(ROOTFS),--rootfs "$$ROOTFS") \
+		$(if $(filter-out 0,$(YMODEM)),--ymodem) $(BOOT_ARGS)
 
 # --- Development ---
 

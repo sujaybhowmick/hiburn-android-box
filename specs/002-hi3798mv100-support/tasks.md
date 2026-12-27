@@ -144,7 +144,7 @@ H3 and H4
 - [X] T040 [P] [US3] Implement `setenv`, `ping` and `tftp` in src/console.rs
 - [X] T041 [US3] Implement `ping`, `upload`, `download` and the `download_sf` refusal in src/actions.rs, check writes before connecting in src/lib.rs, and add a Makefile target for each action (depends on T038, T039, T040)
 - [X] T042 [US3] Add the actions, the write window, the network setup and its undo steps to README.md
-- [ ] T043 [US3] HARDWARE: Run steps H3, H4 and H6 of specs/002-hi3798mv100-support/quickstart.md and record the results in specs/002-hi3798mv100-support/research.md
+- [X] T043 [US3] HARDWARE: Run steps H3, H4 and H6 of specs/002-hi3798mv100-support/quickstart.md and record the results in specs/002-hi3798mv100-support/research.md
 
 **Checkpoint**: 5 of 5 transfers are identical on the real box, and Android still starts
 
@@ -159,19 +159,19 @@ hardware check H5
 
 ### Tests for User Story 4
 
-- [ ] T044 [P] [US4] Write failing tests in src/ymodem.rs, using the scripted transport, for each fact in research.md R6: CRC and checksum modes; block numbers wrapping at 256; repeat on `C` and `NAK`; one `C` ignored after the header; end acknowledged once or twice; closing header; cancel from the box; 60-second limit without an accepted block, followed by three `CAN` bytes
-- [ ] T045 [P] [US4] Write failing tests in src/actions.rs for the boot layout in data-model.md, with and without `--upload-addr`, for images that do not fit, for a larger or smaller `--initrd-size`, and for the exact kernel arguments in contracts/cli.md
-- [ ] T046 [P] [US4] Write failing tests in src/console.rs for `loady` (size confirmed, wrong or missing) and `bootm` (kernel output, prompt returned means failure, limit during endless output)
-- [ ] T047 [P] [US4] Add a YMODEM receiver that behaves like the vendor's (research.md R6) and a `bootm` reply to the simulated box in tests/common/mod.rs
-- [ ] T048 [US4] Write failing tests for `boot`: over TFTP in tests/transfer.rs, and over `--ymodem` with the real binary in tests/cli.rs, comparing the box's memory with the files; a failed upload stops before `bootm`; `--no-wait` (depends on T047)
-- [ ] T049 [US4] Add a guard in tests/transfer.rs that runs every action and allows only the commands listed under Safety in contracts/cli.md. It passes at once if the design holds, so prove that it works by adding `saveenv` temporarily
+- [X] T044 [P] [US4] Write failing tests in src/ymodem.rs, using the scripted transport, for each fact in research.md R6: CRC and checksum modes; block numbers wrapping at 256; repeat on `C` and `NAK`; one `C` ignored after the header; end acknowledged once or twice; closing header; cancel from the box; 60-second limit without an accepted block, followed by three `CAN` bytes
+- [X] T045 [P] [US4] Write failing tests in src/actions.rs for the boot layout in data-model.md, with and without `--upload-addr`, for images that do not fit, for a larger or smaller `--initrd-size`, and for the exact kernel arguments in contracts/cli.md
+- [X] T046 [P] [US4] Write failing tests in src/console.rs for `loady` (size confirmed, wrong or missing) and `bootm` (kernel output, prompt returned means failure, limit during endless output)
+- [X] T047 [P] [US4] Add a YMODEM receiver that behaves like the vendor's (research.md R6) and a `bootm` reply to the simulated box in tests/common/mod.rs
+- [X] T048 [US4] Write failing tests for `boot`: over TFTP in tests/transfer.rs, and over `--ymodem` with the real binary in tests/cli.rs, comparing the box's memory with the files; a failed upload stops before `bootm`; `--no-wait` (depends on T047)
+- [X] T049 [US4] Add a guard in tests/transfer.rs that runs every action and allows only the commands listed under Safety in contracts/cli.md. It passes at once if the design holds, so prove that it works by adding `saveenv` temporarily
 
 ### Implementation for User Story 4
 
-- [ ] T050 [P] [US4] Implement the sender in src/ymodem.rs, using only the `Transport` trait
-- [ ] T051 [US4] Implement `loady` and `bootm` in src/console.rs (depends on T050)
-- [ ] T052 [US4] Implement the layout, kernel arguments and `boot` action in src/actions.rs, and its Makefile target, following data-model.md `Settings.mem.alignment` and `Settings.mem.linux_size` (depends on T051)
-- [ ] T053 [US4] Add `boot` to README.md, including the serial option's duration and the unchecked load address
+- [X] T050 [P] [US4] Implement the sender in src/ymodem.rs, using only the `Transport` trait
+- [X] T051 [US4] Implement `loady` and `bootm` in src/console.rs (depends on T050)
+- [X] T052 [US4] Implement the layout, kernel arguments and `boot` action in src/actions.rs, and its Makefile target, following data-model.md `Settings.mem.alignment` and `Settings.mem.linux_size` (depends on T051)
+- [X] T053 [US4] Add `boot` to README.md, including the serial option's duration and the unchecked load address
 - [ ] T054 [US4] HARDWARE: With compatible images, run steps H5 and H6 of specs/002-hi3798mv100-support/quickstart.md and record the results in specs/002-hi3798mv100-support/research.md
 
 **Checkpoint**: All four stories work
