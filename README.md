@@ -115,8 +115,8 @@ of them.
 
 ## Network
 
-`ping`, `upload` and `download` need a network cable from the box to this computer, directly or through a switch, and this computer needs the
-address from `--net-host_ip_mask`. Replace `eth0` with your port. The box drops the link between commands, so
+`ping`, `upload`, `download`, and `boot` without `--ymodem` need a network cable from the box to this computer, directly
+or through a switch, and this computer needs the address from `--net-host_ip_mask`. Replace `eth0` with your port. The box drops the link between commands, so
 NetworkManager has to leave the port alone. **This disconnects whatever else uses that port:**
 
 ```console
@@ -191,6 +191,22 @@ The program gives up after `--console-timeout` seconds and says what it saw:
 | The box is running Android or Linux | Don't use `--no-fetch`; switch the box off and on when asked |
 
 Add `--verbose` to see everything that the box sends.
+
+## Differences from the Python version
+
+Commands for this box keep working with only the program's name changed, if they use the actions and options above.
+These things differ:
+
+| Topic | Python version | Here |
+|-------|----------------|------|
+| Default device | A camera | `hi3798mv100`, the only one |
+| Built-in prompts | Those of cameras and this box | Those of this box |
+| Actions | Also `upload_y`, the actions for the eMMC, `boot --root` and `boot --env` | Not included |
+| No action given | Connects, then does nothing | Refused as wrong usage |
+| Sizes such as `0x1b` | The final `b` is read as "bytes", which gives 1 | 27 |
+| `boot`, if the box refuses the kernel | Ends with success | Ends with a failure |
+| Default of `--bootargs-ip-hostname` | `camera1` | `hi3798mv100` |
+| Empty files | Sent | Refused, because the box can't confirm them |
 
 ## Develop
 

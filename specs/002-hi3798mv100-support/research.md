@@ -211,7 +211,11 @@ used the network and `--upload-addr 0x08000000`. The default address is still un
 
 **2026-12-27, H5, second half: passed** once, as reported by the user. `boot --ymodem` sent the same kernel (10740379
 bytes) and archive (1384960 bytes) over the serial line at 115200 baud, and the system reached its shell. So R6 fits the
-box's own bootloader build. H6 after `boot` is still open.
+box's own bootloader build.
+
+**2026-12-27, H6 after `boot`: passed**, as reported by the user. The installed Debian 13 starts up to its login prompt,
+and its Ethernet link comes up. Its root filesystem is on the eMMC (`findmnt /`: `/dev/mmcblk0p17`). The swap
+file fails to activate, as it did before `boot` was used.
 
 **2026-12-27, H2: passed**, as reported by the user: no data with the receive wire disconnected, and the installed
 system running with `--no-fetch`, were both explained as expected. The system still starts normally.
@@ -221,5 +225,3 @@ system running with `--no-fetch`, were both explained as expected. The system st
 | Item | Settled by | If it differs |
 |------|------------|---------------|
 | How often characters get lost (`Garbled` with `--verbose`) | H1 | Look for the cause, if it is more than occasional |
-| YMODEM works with the box's own bootloader build | H5 | Adjust R6; TFTP is unaffected |
-| Kernel boots with an uploaded root filesystem | H5 | Story 4 stays unconfirmed |

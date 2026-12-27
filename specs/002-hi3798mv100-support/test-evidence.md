@@ -242,3 +242,17 @@ test only_harmless_commands_are_sent ... FAILED
 saveenv
 test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 10 filtered out; finished in 2.15s
 ```
+
+## Cancelled serial upload (T057)
+
+Comparing the messages with the contract showed that this one didn't say what to check.
+
+```text
+thread 'ymodem::tests::receiver_can_cancel' panicked at src/ymodem.rs:
+The box cancelled the transfer.
+```
+
+## Python commands (T055)
+
+`commands_of_the_python_version_are_accepted` passed at once, because the options existed. It failed with `--addr`
+renamed for a moment, so it does notice changes.

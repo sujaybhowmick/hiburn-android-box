@@ -172,7 +172,7 @@ hardware check H5
 - [X] T051 [US4] Implement `loady` and `bootm` in src/console.rs (depends on T050)
 - [X] T052 [US4] Implement the layout, kernel arguments and `boot` action in src/actions.rs, and its Makefile target, following data-model.md `Settings.mem.alignment` and `Settings.mem.linux_size` (depends on T051)
 - [X] T053 [US4] Add `boot` to README.md, including the serial option's duration and the unchecked load address
-- [ ] T054 [US4] HARDWARE: With compatible images, run steps H5 and H6 of specs/002-hi3798mv100-support/quickstart.md and record the results in specs/002-hi3798mv100-support/research.md
+- [X] T054 [US4] HARDWARE: With compatible images, run steps H5 and H6 of specs/002-hi3798mv100-support/quickstart.md and record the results in specs/002-hi3798mv100-support/research.md
 
 **Checkpoint**: All four stories work
 
@@ -180,10 +180,10 @@ hardware check H5
 
 ## Phase 7: Polish & Cross-Cutting Concerns
 
-- [ ] T055 [P] Add a check to tests/cli.rs that the box commands from the Python project's README and quickstart that are in scope are accepted with only the program's name changed (SC-005)
-- [ ] T056 [P] Add the differences from the Python version (research.md R13) to README.md
-- [ ] T057 Run all commands under "Without hardware" in specs/002-hi3798mv100-support/quickstart.md, and compare every message in contracts/cli.md with the program
-- [ ] T058 Write the pull request description from the kept failing output and the results in specs/002-hi3798mv100-support/research.md, stating that nothing here writes to persistent storage
+- [X] T055 [P] Add a check to tests/cli.rs that the box commands from the Python project's README and quickstart that are in scope are accepted with only the program's name changed (SC-005)
+- [X] T056 [P] Add the differences from the Python version (research.md R13) to README.md
+- [X] T057 Run all commands under "Without hardware" in specs/002-hi3798mv100-support/quickstart.md, and compare every message in contracts/cli.md with the program
+- [X] T058 Write the pull request description from the kept failing output and the results in specs/002-hi3798mv100-support/research.md, stating that nothing here writes to persistent storage
 
 ---
 

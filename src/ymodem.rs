@@ -159,7 +159,9 @@ impl Link<'_> {
                 Some(CAN) => {
                     cancels += 1;
                     if cancels == 2 {
-                        return Err(Error::new("The box cancelled the transfer."));
+                        return Err(Error::new(
+                            "The box cancelled the transfer.\nCheck the wiring, power cycle the box and retry.",
+                        ));
                     }
                 }
                 Some(_) => cancels = 0,
@@ -401,6 +403,7 @@ mod tests {
         let receiver = Receiver::new(b"C", &[b"\x06", b"\x18\x18\x18"]);
         let message = receiver.send(b"data").unwrap_err().to_string();
         assert!(message.contains("cancelled"), "{message}");
+        assert!(message.contains("Check the wiring"), "{message}");
         assert_eq!(receiver.packets().len(), 2);
         // One of them is noise
         Receiver::new(b"C", &[b"\x18\x06"]).send(b"data").unwrap();

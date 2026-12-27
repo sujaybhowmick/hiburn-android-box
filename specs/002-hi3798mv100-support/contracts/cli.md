@@ -88,6 +88,7 @@ action. `SRC`, `DST`, `ADDR` and `SIZE` are the options of the transfers. `UIMAG
 | Keyboard input closed while asking for a power cycle | use `--reset-cmd` or `--no-fetch` |
 | `--reset-cmd` fails | the command and its exit status |
 | Serial port can't be opened | the port and reason; for missing permission, the `dialout` group |
+| Serial port or its network connection fails during an action | what was lost |
 | Startup log names another chip (`upload`, `boot`) | the chip found, and that only Hi3798MV100 is supported |
 | Unsafe write | the file, its range and the allowed window, required multiple or overlap |
 | Unsafe download size (0, or beyond 4 GB) | the range and what is allowed |

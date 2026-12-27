@@ -10,6 +10,9 @@ use std::path::Path;
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
+use hiburn_android_box::actions::{Action, BootIp, BootOptions};
+use hiburn_android_box::cli::{self, Cli, Endpoint};
+
 use common::{Script, SimBox, UIMAGE_MAGIC};
 
 fn hiburn(args: &[&str]) -> Output {
@@ -600,4 +603,58 @@ fn make_explains_missing_cargo() {
     assert_ne!(output.status.code(), Some(0));
     let message = stderr(&output);
     assert!(message.contains("make printenv SUDO=1"), "{message}");
+}
+
+/// Commands for this box from the README and quickstart of the Python version, without `sudo` and the variable `$H`.
+/// They are only parsed, because the port they name may belong to a real box.
+#[test]
+fn commands_of_the_python_version_are_accepted() {
+    let parse = |command: &str| -> Cli {
+        let cli = cli::parse(command.split(' ').map(Into::into));
+        let Endpoint::Serial(port) = &cli.endpoint else {
+            panic!("{command}");
+        };
+        assert!(format!("{port:?}").contains("/dev/ttyUSB0"), "{port:?}");
+        cli
+    };
+    let is_plain = |cli: &Cli| !cli.no_fetch && !cli.verbose;
+
+    let cli = parse("hiburn --serial /dev/ttyUSB0:115200 --device hi3798mv100 printenv");
+    assert!(is_plain(&cli) && cli.action == Action::Printenv);
+    let cli = parse("hiburn --serial /dev/ttyUSB0:115200 printenv");
+    assert!(is_plain(&cli) && cli.action == Action::Printenv);
+    let cli = parse("hiburn -v --serial /dev/ttyUSB0:115200 printenv");
+    assert!(cli.verbose && cli.action == Action::Printenv);
+
+    let h = "hiburn --device hi3798mv100 --serial /dev/ttyUSB0:115200";
+    let cli = parse(&format!("{h} ping"));
+    assert!(is_plain(&cli) && cli.action == Action::Ping);
+    let cli = parse(&format!(
+        "{h} --no-fetch upload --src /tmp/t.bin --addr 0x02000000"
+    ));
+    let upload = Action::Upload {
+        src: "/tmp/t.bin".into(),
+        addr: 0x0200_0000,
+    };
+    assert!(cli.no_fetch && cli.action == upload);
+    let cli = parse(&format!(
+        "{h} --no-fetch download --dst /tmp/t.out --addr 0x02000000 --size 10M"
+    ));
+    let download = Action::Download {
+        dst: "/tmp/t.out".into(),
+        addr: 0x0200_0000,
+        size: 10 << 20,
+    };
+    assert!(cli.no_fetch && cli.action == download);
+    let cli = parse(&format!("{h} boot --uimage uImage --rootfs rootfs.img"));
+    let boot = Action::Boot(BootOptions {
+        uimage: "uImage".into(),
+        rootfs: "rootfs.img".into(),
+        upload_addr: None,
+        initrd_size: None,
+        ymodem: false,
+        no_wait: false,
+        ip: BootIp::default(),
+    });
+    assert!(is_plain(&cli) && cli.action == boot);
 }
