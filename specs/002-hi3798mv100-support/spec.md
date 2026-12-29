@@ -105,13 +105,13 @@ download it again and confirm that the two files are identical.
 ### User Story 4 - Boot a custom Linux from memory (Priority: P4)
 
 A developer supplies a kernel and root filesystem built for Hi3798MV100 and boots them from memory,
-leaving the installed Android system untouched.
+leaving the installed system untouched.
 
 **Why this priority**: It completes the workflow, but relies on all earlier stories and on the user
 having compatible images.
 
 **Independent Test**: Boot known-compatible images on the real box, see kernel output on the serial
-console, then power cycle and confirm that Android still starts.
+console, then power cycle and confirm that the installed system still starts.
 
 **Acceptance Scenarios**:
 
@@ -132,6 +132,7 @@ console, then power cycle and confirm that Android still starts.
 - The prompt may arrive in pieces, without a line ending, or with leftover input after it.
 - Text resembling a prompt in the middle of a startup line, or an Android shell prompt, must not count
   as the bootloader prompt.
+- The box may lose a typed character. An incomplete command must never be run.
 - If startup interruption is disabled on the box, HiBurn must fail clearly, not try to bypass it.
 - If the bootloader lacks a command that an action needs, HiBurn must report this, not claim success.
 - If camera serial-flash reading (`download_sf`) is requested, HiBurn must explain that it does not
@@ -142,7 +143,8 @@ console, then power cycle and confirm that Android still starts.
 ### Functional Requirements
 
 Numbers FR-001 to FR-017 match the Python project's spec 002. FR-006, FR-007, FR-010, FR-013 and FR-014
-are changed because this feature does not include cameras. FR-018 to FR-021 are new.
+are changed because this feature does not include cameras. FR-009 also covers downloads. FR-018 to FR-022
+are new.
 
 - **FR-001**: HiBurn MUST recognise the console prompt of the Hi3798MV100 Fastboot 3.3.0 bootloader.
 - **FR-002**: HiBurn MUST interrupt this box's normal startup using the input its bootloader accepts,
@@ -159,7 +161,8 @@ are changed because this feature does not include cameras. FR-018 to FR-021 are 
 - **FR-008**: The network check, memory upload and memory download MUST work on this box.
 - **FR-009**: HiBurn MUST refuse memory writes that fall outside the box's memory, overlap the running
   bootloader, overlap each other or start at a misaligned address, before sending any data. Overriding
-  the defaults MUST NOT weaken this check.
+  the defaults MUST NOT weaken this check. It MUST also refuse a download whose size is 0, or whose size
+  or end does not fit into 32 bits, because the bootloader could then write to memory instead of reading it.
 - **FR-010**: If the startup log identifies a chip other than Hi3798MV100, HiBurn MUST refuse `upload`
   and `boot`, and name the chip it found.
 - **FR-011**: `boot` MUST support user-supplied kernel and root filesystem images on this box, without
@@ -186,6 +189,8 @@ are changed because this feature does not include cameras. FR-018 to FR-021 are 
 - **FR-021**: Users MUST be able to run every implemented action with `make <action>`, choosing the
   connection and passing any other option. Running `make` alone MUST list the targets. Targets for
   actions that are not implemented yet MUST NOT be offered.
+- **FR-022**: HiBurn MUST compare each command with the box's echo before running it. A command that
+  arrived damaged MUST NOT be run. It MUST be typed again, and reported as a failure after 3 attempts.
 
 ### Key Entities
 
@@ -204,7 +209,7 @@ are changed because this feature does not include cameras. FR-018 to FR-021 are 
 - **SC-002**: Every failed attempt to reach the console ends within 5 seconds of the time limit and
   gives a cause and a next step.
 - **SC-003**: A 10 MB file uploaded to the box and downloaded again is identical in 5 out of 5 tries.
-- **SC-004**: After all supported actions have been tried, the original Android system still starts
+- **SC-004**: After all supported actions have been tried, the system installed on the box still starts
   following a power cycle.
 - **SC-005**: Every Python-version command for this box that uses only the actions and options in this
   feature works here with nothing changed but the program's name.
@@ -221,6 +226,9 @@ are changed because this feature does not include cameras. FR-018 to FR-021 are 
 - The user has the box, a serial adapter and a network cable for the hardware checks.
 - The box's recorded startup log and variables contain its MAC address, and this repository is public.
   Identifying values MUST be replaced before any recording is committed.
+- **Known limit**: `bootm` copies the kernel to the load address stored in the uImage file. HiBurn does
+  not check that address, so FR-009 does not cover it. A wrong one can make the start fail, which a power
+  cycle undoes. The README says so.
 
 ### Known facts about the box
 
@@ -232,12 +240,11 @@ Confirmed on the real box with the Python version (its spec 002, `research.md`):
 - The network check works, and a 10 MB upload and download were identical 5 times out of 5.
 - Android still started after `printenv`, `ping`, `upload` and `download`.
 
-### Still open
+### Settled on the box with this version
 
-- **Reliability of interruption**: only 1 of 10 power cycles was recorded with the Python version, and
-  it passed. This decides SC-001.
-- **Booting with an uploaded root filesystem**: the Python version started a kernel on the box only
-  with the root filesystem on a USB disk. This affects completion of Story 4, not the earlier stories.
+- **Reliability of interruption**: `printenv` succeeded in 10 of 10 power cycles (SC-001).
+- **Booting with an uploaded root filesystem**: the box's own 4.4.35 kernel started with a small root
+  filesystem in memory, sent over the network and over the serial line.
 
 ### Hardware verification procedure
 
@@ -251,4 +258,4 @@ for the rewrite, so every step is repeated. Record results in the pull request.
 3. Run the network check, then upload and download a 10 MB file 5 times. Expected: identical files.
 4. Request an upload to `0x00C00000`. Expected: refused, with nothing sent to memory.
 5. Boot compatible images, if available. Expected: kernel output on the serial console.
-6. Power cycle without HiBurn. Expected: Android starts normally.
+6. Power cycle without HiBurn. Expected: the installed system starts normally.

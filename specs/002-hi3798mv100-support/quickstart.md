@@ -77,9 +77,9 @@ $H boot --ymodem --uimage uImage --rootfs rootfs.img
 
 Expected: kernel output both times. The second takes about 15 minutes per 10 MB.
 
-### H6. Android is untouched
+### H6. The installed system is untouched
 
-Power cycle without HiBurn. Expected: Android starts normally.
+Power cycle without HiBurn. Expected: the installed system starts normally.
 
 ## Undo the network setup
 

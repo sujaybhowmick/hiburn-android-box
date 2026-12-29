@@ -45,5 +45,5 @@ is sent, and typed again if needed.
 ## Not covered
 
 - `boot` was tried with one kernel (4.4.35) and a small BusyBox system. That kernel ignores the `--bootargs-ip` options.
-- The box had Debian installed in place of Android, so "the original system still starts" was checked with Debian.
+- The box had Debian installed, so the check that the installed system still starts was not done with Android.
 - Other Hi3798 variants and other Fastboot versions.

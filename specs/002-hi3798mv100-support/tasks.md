@@ -81,7 +81,7 @@ then hardware check H1
 ### Tests for User Story 1
 
 - [X] T017 [P] [US1] Write failing tests in src/console.rs for reaching the prompt: after the recorded startup log; split between reads; after null bytes; with leftover input; not in the middle of a line or in an Android shell prompt; Ctrl+C at most 50 ms apart; extra prompts drained within 3 seconds; prompts from `--prompt`; an error at the time limit; for a console that is already ready, Ctrl+C and never a newline, for at most 5 seconds
-- [X] T018 [US1] Write failing tests in src/console.rs for running a command: reply returned without echo or prompt; prompt split between reads; garbled echo; `Unknown command`; 60-second limit in silence and during endless output, followed by Ctrl+C (same file as T017)
+- [X] T018 [US1] Write failing tests in src/console.rs for running a command: reply returned without echo or prompt; prompt split between reads; a garbled echo, which is cleared and typed again, 3 times at most (FR-022); `Unknown command`; 60-second limit in silence and during endless output, followed by Ctrl+C (same file as T017)
 - [X] T019 [P] [US1] Write failing tests in tests/cli.rs for `printenv` against the simulated box: with `--reset-cmd`, after pressing Enter, with `--no-fetch`, and with `--prompt`; only variables on stdout; closed keyboard input and a failing `--reset-cmd` reported as in contracts/cli.md. In src/lib.rs, with the fake transport: a chip line that arrives while `--reset-cmd` runs is kept, older input is dropped
 - [X] T020 [P] [US1] Add a failing check to tests/project.rs that README.md exists and names every option and action shown by the program's `--help`
 
@@ -130,7 +130,7 @@ H3 and H4
 
 ### Tests for User Story 3
 
-- [X] T032 [P] [US3] Write failing tests in src/device.rs for the write check (both ends of the window, address overflow, empty, misaligned, overlapping) and the chip check (this chip in any letter case, another chip, no chip line)
+- [X] T032 [P] [US3] Write failing tests in src/device.rs for the write check (both ends of the window, address overflow, empty, misaligned, overlapping), the read check (size 0, size or end beyond 32 bits) and the chip check (this chip in any letter case, another chip, no chip line)
 - [X] T033 [P] [US3] Write failing tests in src/tftp.rs for the server, using a localhost client, covering each fact in research.md R5: `blksize`, unknown options ignored, block numbers past 65535, extra empty block, resending only after a timeout, unknown file name, other addresses ignored, downloads larger than expected refused, stopping at once, and the three start failures in contracts/cli.md
 - [X] T034 [P] [US3] Write failing tests in src/console.rs for `setenv`, `ping` and `tftp`: `;` escaped; control characters and non-ASCII text refused; `#` extends the limit but retry marks do not; `TFTP error` reported at once
 - [X] T035 [P] [US3] Add a TFTP client to the simulated box in tests/common/mod.rs that acts on `tftp` commands, holds the box's memory, and can lose packets or stop early
@@ -139,14 +139,14 @@ H3 and H4
 
 ### Implementation for User Story 3
 
-- [X] T038 [P] [US3] Implement the device facts and both checks in src/device.rs, following data-model.md `Device.Write window`, `Device.Write alignment` and `Device.Chip line in the startup log`
+- [X] T038 [P] [US3] Implement the device facts and the write, read and chip checks in src/device.rs, following data-model.md `Device.Write window`, `Device.Write alignment` and `Device.Chip line in the startup log`
 - [X] T039 [P] [US3] Implement the server in src/tftp.rs (research.md R5)
 - [X] T040 [P] [US3] Implement `setenv`, `ping` and `tftp` in src/console.rs
 - [X] T041 [US3] Implement `ping`, `upload`, `download` and the `download_sf` refusal in src/actions.rs, check writes before connecting in src/lib.rs, and add a Makefile target for each action (depends on T038, T039, T040)
 - [X] T042 [US3] Add the actions, the write window, the network setup and its undo steps to README.md
 - [X] T043 [US3] HARDWARE: Run steps H3, H4 and H6 of specs/002-hi3798mv100-support/quickstart.md and record the results in specs/002-hi3798mv100-support/research.md
 
-**Checkpoint**: 5 of 5 transfers are identical on the real box, and Android still starts
+**Checkpoint**: 5 of 5 transfers are identical on the real box, and the installed system still starts
 
 ---
 
